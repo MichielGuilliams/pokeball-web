@@ -105,6 +105,8 @@ ble.addEventListener('disconnected', () => {
   document.body.classList.remove('connected');
   state.conn = 'none';
   state.info = null;
+  state.lock = null;
+  renderLock();
   flight?.lost();
   $('#btn-menu').classList.remove('has-update');
   for (const id of ['#sum-sound', '#sum-device']) $(id).textContent = '';
@@ -189,6 +191,11 @@ function handleMessage(m) {
       break;
     case 'result':
       showResult(m);
+      break;
+    case 'lock':
+      state.lock = m;
+      renderLock();
+      renderGames();
       break;
     case 'calib':
       if (m.ok) {
@@ -304,7 +311,8 @@ function renderGames() {
   box.innerHTML = '';
   for (const g of state.games) {
     if (!g) continue;
-    const disabled = g.imu && state.info && !state.info.imu;
+    const locked = !!state.lock && (state.lock.all || state.lock.games.includes(g.id));
+    const disabled = (g.imu && state.info && !state.info.imu) || locked;
     const el = document.createElement('div');
     el.className = 'game' + (state.current === g.id ? ' active' : '');
     el.style.setProperty('--game-color', g.color);
@@ -386,7 +394,12 @@ function renderGames() {
           [...opts.querySelectorAll('input, select')].map((f) => [f.className, f.value]));
       });
     }
-    if (disabled) {
+    if (locked) {
+      const n = document.createElement('div');
+      n.className = 'locked';
+      n.textContent = t('lock.gameLocked');
+      el.appendChild(n);
+    } else if (disabled) {
       const n = document.createElement('div');
       n.className = 'needs';
       n.textContent = t('game.needsImu');
@@ -426,6 +439,75 @@ function renderGames() {
 
 $('#btn-stop').addEventListener('click', () => safe(() => ble.command({ cmd: 'stop_game' })));
 $('#btn-press').addEventListener('click', () => safe(() => ble.command({ cmd: 'button' })));
+
+// ------------------------------------------------------------ parental lock
+
+// The ball keeps the PIN and the locks ({t:'lock'}); after the right PIN this
+// connection may change them (until it disconnects or "Lock settings")
+function renderLock() {
+  const L = state.conn === 'connected' ? state.lock : null;
+  $('#lock-group').hidden = !state.lock;
+  const locked = !!L && L.all && !L.auth;
+  document.body.classList.toggle('ball-locked', locked);
+  $('#locked-banner').hidden = !locked;
+  $('#locked-banner').textContent = t('lock.banner');
+  if (!L) { $('#sum-lock').textContent = ''; return; }
+  $('#sum-lock').textContent = !L.pin ? t('lock.off') : L.all ? t('lock.sumAll') : L.games.length ? t('lock.sumGames', { n: L.games.length }) : t('lock.sumNone');
+
+  const box = $('#lock-box');
+  const el = (tag, props = {}, ...kids) => {
+    const e = Object.assign(document.createElement(tag), props);
+    e.append(...kids);
+    return e;
+  };
+  const pinInput = (ph) => el('input', { type: 'password', inputMode: 'numeric', maxLength: 8, autocomplete: 'off', placeholder: t(ph) });
+  const button = (key, fn, cls = '') => {
+    const b = el('button', { type: 'button', className: cls, textContent: t(key) });
+    b.addEventListener('click', () => safe(fn));
+    return b;
+  };
+  const newPin = async (a, b) => {
+    if (!/^\d{4,8}$/.test(a.value)) throw new Error(t('lock.digits'));
+    if (a.value !== b.value) throw new Error(t('lock.mismatch'));
+    await ble.command({ cmd: 'set_pin', pin: a.value });
+    toast(t('lock.pinSet'));
+  };
+
+  if (!L.pin) {
+    const a = pinInput('lock.newPin'), b = pinInput('lock.repeat');
+    box.replaceChildren(el('p', { className: 'hint', textContent: t('lock.intro') }), a, b,
+      el('div', { className: 'row' }, button('lock.setPin', () => newPin(a, b), 'primary')));
+    return;
+  }
+  if (!L.auth) {
+    const a = pinInput('lock.pin');
+    const go = () => ble.command({ cmd: 'unlock', pin: a.value }).then(() => { a.value = ''; });
+    a.addEventListener('keydown', (e) => { if (e.key === 'Enter') safe(go); });
+    box.replaceChildren(el('p', { textContent: L.all ? t('lock.statusAll') : L.games.length ? t('lock.statusGames', { n: L.games.length }) : t('lock.statusNone') }),
+      a, el('div', { className: 'row' }, button('lock.unlock', go, 'primary')));
+    return;
+  }
+  // Unlocked: choose what is locked
+  const send = (all, games) => ble.command({ cmd: 'set_lock', all, games });
+  const allBox = el('input', { type: 'checkbox', checked: L.all });
+  allBox.addEventListener('change', () => safe(() => send(allBox.checked, L.games)));
+  const games = el('div', { className: 'lock-games' }, ...state.games.filter(Boolean).map((g) => {
+    const c = el('input', { type: 'checkbox', checked: L.games.includes(g.id), disabled: L.all });
+    c.addEventListener('change', () => safe(() => send(L.all, c.checked ? [...L.games, g.id] : L.games.filter((x) => x !== g.id))));
+    return el('label', {}, c, gameName(g));
+  }));
+  const a = pinInput('lock.newPin'), b = pinInput('lock.repeat');
+  const change = el('div', { className: 'lock-box', hidden: true }, a, b, el('div', { className: 'row' }, button('lock.savePin', () => newPin(a, b), 'primary')));
+  box.replaceChildren(
+    el('label', { className: 'check' }, el('span', { textContent: t('lock.all') }), allBox),
+    el('p', { className: 'hint', textContent: t('lock.gamesHint') }), games,
+    el('div', { className: 'row' },
+      button('lock.relock', () => ble.command({ cmd: 'relock' }), 'primary'),
+      button('lock.changePin', () => { change.hidden = !change.hidden; }),
+      button('lock.removePin', async () => { if (confirm(t('lock.removeConfirm'))) await ble.command({ cmd: 'set_pin', pin: '' }); })),
+    change,
+    el('p', { className: 'hint', textContent: t('lock.forgot') }));
+}
 
 // ------------------------------------------------------------ Sky Pilot
 
@@ -1148,6 +1230,7 @@ function renderAll() {
   renderConn();
   renderMotion();
   renderTemp();
+  renderLock();
   renderSaveBtn();
   renderNowPlaying();
   renderPokedex();

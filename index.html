@@ -31,6 +31,8 @@
   </div>
   <div id="toast" class="toast" hidden></div>
 
+  <div id="locked-banner" class="banner lock-banner" hidden></div>
+
   <main>
     <section id="sec-play" class="card needs-conn">
       <h2 data-i18n="play.title">Play</h2>
@@ -110,7 +112,7 @@
       <button id="btn-menu-close" class="icon-btn" data-i18n-title="menu.close">✕</button>
     </div>
 
-    <details class="card group" data-group="sound" open>
+    <details class="card group lockable" data-group="sound" open>
       <summary><span class="g-icon">🔊</span><span class="g-title" data-i18n="settings.sound">Sound &amp; lights</span><span id="sum-sound" class="g-val"></span></summary>
       <div class="needs-conn">
         <label class="slider"><span data-i18n="settings.volume">Volume</span>
@@ -125,7 +127,7 @@
       </div>
     </details>
 
-    <details class="card group" data-group="power" open>
+    <details class="card group lockable" data-group="power" open>
       <summary><span class="g-icon">🔋</span><span class="g-title" data-i18n="settings.power">Battery &amp; sleep</span><span id="sum-power" class="g-val"></span></summary>
       <div class="needs-conn">
         <dl class="facts">
@@ -139,7 +141,7 @@
       </div>
     </details>
 
-    <details class="card group" data-group="motion">
+    <details class="card group lockable" data-group="motion">
       <summary><span class="g-icon">🎯</span><span class="g-title" data-i18n="settings.motion">Motion sensor</span><span id="sum-motion" class="g-val"></span></summary>
       <div class="needs-conn">
         <dl class="facts">
@@ -151,6 +153,11 @@
         </div>
         <p class="hint" data-i18n="settings.tempHint"></p>
       </div>
+    </details>
+
+    <details id="lock-group" class="card group" data-group="lock" hidden>
+      <summary><span class="g-icon">🔒</span><span class="g-title" data-i18n="lock.title">Parental lock</span><span id="sum-lock" class="g-val"></span></summary>
+      <div id="lock-box" class="needs-conn lock-box"></div>
     </details>
 
     <details class="card group" data-group="voice">
@@ -190,7 +197,7 @@
       </div>
     </details>
 
-    <details class="card group" data-group="device">
+    <details class="card group lockable" data-group="device">
       <summary><span class="g-icon">⬆</span><span class="g-title" data-i18n="fw.group">Firmware &amp; hardware</span><span id="sum-device" class="g-val"></span></summary>
       <div class="needs-conn">
         <p id="fw-text" class="hint" data-i18n="fw.checking">Checking for updates…</p>

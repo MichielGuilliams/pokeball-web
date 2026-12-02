@@ -253,6 +253,22 @@ button.big { font-size: 1.1rem; padding: 14px 20px; flex: 1; }
 .fl-board .n { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .fl-board .s { font-variant-numeric: tabular-nums; font-weight: 700; }
 
+/* Parental lock */
+.lock-box { display: grid; gap: 10px; }
+.lock-box[hidden] { display: none; }
+.lock-box p { margin: 0; }
+.lock-box input[type=password] { font: inherit; font-size: 1.1rem; letter-spacing: .2em; padding: 8px 10px; border-radius: 10px;
+  border: 2px solid var(--line); background: var(--card); color: var(--ink); width: 100%; }
+.lock-box .row { margin: 0; }
+.lock-games { display: grid; gap: 6px; }
+.lock-games label { display: flex; align-items: center; gap: 10px; cursor: pointer; }
+.lock-games input, .lock-box .check input { width: 22px; height: 22px; accent-color: var(--red); }
+.lock-banner { text-align: center; font-weight: 600; }
+.lock-banner[hidden] { display: none; }
+body.ball-locked main .card { opacity: .45; pointer-events: none; }
+body.ball-locked .lockable > div { opacity: .45; pointer-events: none; }
+.game .locked { font-size: .8rem; font-weight: 700; color: var(--red); }
+
 .slider { display: flex; align-items: center; gap: 12px; font-weight: 600; }
 .slider input { flex: 1; min-width: 0; }
 
