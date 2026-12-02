@@ -374,7 +374,15 @@ export async function speak(text, lang, voice = 'pokedex', onProgress) {
   let wav;
   if (voice === 'natural' || voice === 'pokedex') {
     try {
-      wav = await speakNatural(text, lang, onProgress, voice);
+      // Some browsers (iPad) can hang instead of failing: give up after 30 s
+      // without progress and use the robot voice
+      wav = await new Promise((resolve, reject) => {
+        let timer;
+        const arm = () => { clearTimeout(timer); timer = setTimeout(() => reject(new Error('natural voice stalled')), 30000); };
+        arm();
+        speakNatural(text, lang, (pct) => { arm(); onProgress?.(pct); }, voice)
+          .then(resolve, reject).finally(() => clearTimeout(timer));
+      });
     } catch (e) {
       console.warn('Natural voice failed, using the robot voice:', e);
       wav = await speakRobot(text, lang);

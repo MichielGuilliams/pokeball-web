@@ -25,6 +25,12 @@ export class PokeballBLE extends EventTarget {
     return !!(navigator.bluetooth && navigator.bluetooth.requestDevice);
   }
 
+  // iPhone/iPad (iPadOS reports itself as "Macintosh", but has touch)
+  static ios() {
+    return /iPhone|iPad|iPod/.test(navigator.userAgent) ||
+      (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
+  }
+
   // Apple's Bluetooth stack (iPadOS reports itself as "Macintosh" with touch)
   static apple() {
     return /iPhone|iPad|iPod|Macintosh|Mac OS X/.test(navigator.userAgent);
@@ -42,6 +48,7 @@ export class PokeballBLE extends EventTarget {
     this.device.addEventListener('gattserverdisconnected', () => {
       this.dispatchEvent(new Event('disconnected'));
     });
+    this.safeTransfers = false;
     const server = await this.device.gatt.connect();
     const svc = await server.getPrimaryService(SVC_UUID);
     for (const [key, id] of Object.entries({
@@ -129,11 +136,29 @@ export class PokeballBLE extends EventTarget {
    * Fast mode (firmware 0.3.x, "win" in the ready message): writes without
    * response on XFER_DATA, up to `win` bytes ahead of the ball's last "ack".
    * Older firmware: one write-with-response per chunk (slow but safe).
+   *
+   * Compatible mode is also used on iPhone/iPad (Bluefy can drop writes
+   * without response when they come quickly, and the ball then waits for the
+   * missing piece), and as a second try when a fast transfer stalls.
    */
-  async transfer(target, bytes, { path, onProgress, signal } = {}) {
+  async transfer(target, bytes, opts = {}) {
+    // ?compat in the address forces compatible mode (to test it on a PC)
+    const safe = this.safeTransfers || PokeballBLE.ios() || /[?&]compat/.test(location.search);
+    try {
+      return await this._transfer(target, bytes, opts, safe);
+    } catch (e) {
+      if (safe || e.fromBall || opts.signal?.aborted || !this.connected) throw e;
+      console.warn('Fast transfer failed, trying again in compatible mode:', e.message);
+      this.safeTransfers = true;   // for the rest of this connection
+      return this._transfer(target, bytes, opts, true);
+    }
+  }
+
+  async _transfer(target, bytes, { path, onProgress, signal } = {}, safe = false) {
+    const ballError = (msg) => Object.assign(new Error(msg || 'transfer error'), { fromBall: true });
     const xferMsg = (state) => (m) => {
       if (m.t !== 'xfer') return undefined;
-      if (m.state === 'error') return new Error(m.msg || 'transfer error');
+      if (m.state === 'error') return ballError(m.msg);
       return m.state === state ? true : undefined;
     };
     const total = bytes.length;
@@ -142,7 +167,7 @@ export class PokeballBLE extends EventTarget {
     const ready = await readyP;
 
     const dataChar = this.chars.xferData;
-    const fast = ready.win > 0 && ready.mtu > 23 &&
+    const fast = !safe && ready.win > 0 && ready.mtu > 23 &&
       dataChar.properties.writeWithoutResponse && typeof dataChar.writeValueWithoutResponse === 'function';
     const lanes = fast && ready.lanes > 0
       ? (this.chars.lanes || []).slice(0, ready.lanes).filter((c) => c.properties.writeWithoutResponse)
@@ -157,7 +182,8 @@ export class PokeballBLE extends EventTarget {
       const n = Math.max(1, Math.floor((ready.mtu + 4) / ready.dle));
       laneValue = Math.min(laneValue, n * ready.dle - 7);
     }
-    const chunkSize = useLanes ? laneValue - 4 : fast ? Math.min(512, ready.mtu - 3) : CHUNK;
+    // Compatible: one ATT write per chunk when the MTU is known (no long writes)
+    const chunkSize = useLanes ? laneValue - 4 : fast || ready.mtu > 23 ? Math.min(512, ready.mtu - 3) : CHUNK;
     // itvl (0.7.20+): the connection interval the phone/PC chose, in ms
     const itvl = ready.itvl ? `, interval ${ready.itvl} ms` : '';
     const describe = (n) => (useLanes ? `${n} lane${n > 1 ? 's' : ''}, ${chunkSize} B packets`
@@ -170,7 +196,7 @@ export class PokeballBLE extends EventTarget {
     const onMsg = (e) => {
       const m = e.detail;
       if (m.t !== 'xfer') return;
-      if (m.state === 'error') failed = new Error(m.msg || 'transfer error');
+      if (m.state === 'error') failed = ballError(m.msg);
       if (m.state === 'ack') st.ball = m;
       if (m.state === 'ack' && m.rx > acked) {
         acked = m.rx;
