@@ -431,10 +431,12 @@ function renderGames() {
         }
       }
       await ble.command({ cmd: 'start_game', game: g.id, options });
+      if (g.id === 'pokedex') autoPrepare();   // speech recognition + voice
     }));
     el.appendChild(b);
     box.appendChild(el);
   }
+  renderView();
 }
 
 $('#btn-stop').addEventListener('click', () => safe(() => ble.command({ cmd: 'stop_game' })));
@@ -566,9 +568,42 @@ function scoreButtons(box, items, active, label, pick) {
   }));
 }
 
+// ------------------------------------------------------------ top menu (pages)
+
+// Games / Players / Leaderboard. The music player and the Pokédex only show
+// on the Games page while they run (the music player also during an upload).
+const VIEW_KEY = 'pokeball-view';
+let view = 'games';
+try { view = localStorage.getItem(VIEW_KEY) || 'games'; } catch { /* private mode */ }
+
+function renderView() {
+  const scoresOk = !state.info || hasEndless();
+  if (view === 'scores' && !scoresOk) view = 'games';
+  for (const b of document.querySelectorAll('#view-tabs button')) {
+    if (b.dataset.view === 'scores') b.hidden = !scoresOk;
+    b.classList.toggle('active', b.dataset.view === view);
+    b.setAttribute('aria-selected', String(b.dataset.view === view));
+  }
+  const extra = {
+    'sec-music': state.current === 'music' || state.uploading,
+    'sec-pokedex': state.current === 'pokedex',
+  };
+  for (const sec of document.querySelectorAll('main > section[data-view]')) {
+    sec.hidden = sec.dataset.view !== view || extra[sec.id] === false;
+  }
+}
+for (const b of document.querySelectorAll('#view-tabs button')) {
+  b.addEventListener('click', () => {
+    view = b.dataset.view;
+    try { localStorage.setItem(VIEW_KEY, view); } catch { /* private mode */ }
+    renderView();
+    window.scrollTo({ top: 0 });
+  });
+}
+
 function renderScores() {
+  renderView();
   if (state.info) {
-    $('#sec-scores').hidden = !hasEndless();
     $('#score-games').hidden = !hasShakeScores();
     if (!hasShakeScores()) state.scoreGame = 'pass_to';
   }
@@ -925,6 +960,7 @@ function fmtTime(s) {
 }
 
 function renderTracks() {
+  renderView();   // the music player shows/hides with the music and uploads
   const list = $('#tracks');
   const info = $('#music-info');
   const playing = state.current === 'music';

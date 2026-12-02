@@ -17,6 +17,9 @@ const STRINGS = {
     'unsupported.ios': 'iPhone/iPad browsers (Safari, Chrome, …) can\'t use Bluetooth. Open this page in the free <b>Bluefy</b> browser app.',
     'unsupported.insecure': 'Bluetooth only works on a secure page: <b>https://</b> or <b>localhost</b>. This page is <code>{origin}</code>. Open the GitHub Pages (https) version, or in Chrome go to <code>chrome://flags/#unsafely-treat-insecure-origin-as-secure</code>, add <code>{origin}</code>, enable it and relaunch Chrome.',
 
+    'view.games': '🎮 Games',
+    'view.players': '👥 Players',
+    'view.scores': '🏆 Leaderboard',
     'play.title': 'Play',
     'play.nothing': 'Nothing playing',
     'play.press': 'Press the ball button',
@@ -287,6 +290,9 @@ const STRINGS = {
     'unsupported.ios': 'Browsers op iPhone/iPad (Safari, Chrome, …) kunnen geen Bluetooth gebruiken. Open deze pagina in de gratis <b>Bluefy</b>-browserapp.',
     'unsupported.insecure': 'Bluetooth werkt alleen op een beveiligde pagina: <b>https://</b> of <b>localhost</b>. Deze pagina is <code>{origin}</code>. Open de GitHub Pages-versie (https), of ga in Chrome naar <code>chrome://flags/#unsafely-treat-insecure-origin-as-secure</code>, voeg <code>{origin}</code> toe, zet het aan en herstart Chrome.',
 
+    'view.games': '🎮 Spellen',
+    'view.players': '👥 Spelers',
+    'view.scores': '🏆 Scorebord',
     'play.title': 'Spelen',
     'play.nothing': 'Er speelt niets',
     'play.press': 'Druk op de knop van de bal',

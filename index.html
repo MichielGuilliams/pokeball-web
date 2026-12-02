@@ -35,8 +35,15 @@
 
   <div id="locked-banner" class="banner lock-banner" hidden></div>
 
+  <!-- Top menu: which page of the app is shown -->
+  <nav id="view-tabs" class="view-tabs" role="tablist">
+    <button role="tab" data-view="games" data-i18n="view.games">🎮 Games</button>
+    <button role="tab" data-view="players" data-i18n="view.players">👥 Players</button>
+    <button role="tab" data-view="scores" data-i18n="view.scores">🏆 Leaderboard</button>
+  </nav>
+
   <main>
-    <section id="sec-play" class="card needs-conn">
+    <section id="sec-play" class="card needs-conn" data-view="games">
       <h2 data-i18n="play.title">Play</h2>
       <div id="now-playing" class="now-playing" data-i18n="play.nothing">Nothing playing</div>
       <p class="hint" data-i18n="play.voiceHint"></p>
@@ -47,7 +54,7 @@
       <div id="games" class="games"></div>
     </section>
 
-    <section id="sec-players" class="card needs-conn">
+    <section id="sec-players" class="card needs-conn" data-view="players">
       <h2 data-i18n="players.title">Players</h2>
       <p class="hint" data-i18n="players.hint">Each player gets a colour (shown on the ball) and can record their name so the ball can say it.</p>
       <div id="players-bar" class="players-bar" hidden>
@@ -62,7 +69,7 @@
       </div>
     </section>
 
-    <section id="sec-scores" class="card needs-conn" hidden>
+    <section id="sec-scores" class="card needs-conn" data-view="scores" hidden>
       <h2 data-i18n="scores.title">🏆 Leaderboard</h2>
       <div id="score-games" class="score-tabs" role="group"></div>
       <p id="scores-hint" class="hint"></p>
@@ -74,7 +81,7 @@
       </div>
     </section>
 
-    <section id="sec-music" class="card needs-conn">
+    <section id="sec-music" class="card needs-conn" data-view="games">
       <h2 data-i18n="music.title">Music</h2>
       <p id="music-info" class="hint" data-i18n="music.hint">Songs on the ball's SD card.</p>
       <div class="row music-controls">
@@ -91,7 +98,7 @@
       <progress id="music-progress" max="100" value="0" hidden></progress>
     </section>
 
-    <section id="sec-pokedex" class="card needs-conn">
+    <section id="sec-pokedex" class="card needs-conn" data-view="games">
       <h2 data-i18n="pokedex.title">Pokédex</h2>
       <p id="pokedex-hint" class="hint" data-i18n="pokedex.hint">Hold the ball's button and ask about a Pokémon.</p>
       <div class="row">
