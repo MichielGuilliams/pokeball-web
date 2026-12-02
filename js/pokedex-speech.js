@@ -80,7 +80,7 @@ function loadSpeaker() {
         window.module = { exports: {} };
         window.exports = window.module.exports;
         window.require = (name) => {
-          if (name === './ESpeak.js') return ESpeak;
+          if (name === './ESpeak.js?v=b6f087b2') return ESpeak;
           throw new Error('meSpeak needs ' + name);
         };
         await loadScript(LIB_MESPEAK + 'src/index.js');

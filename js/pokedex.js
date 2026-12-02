@@ -5,9 +5,9 @@
 // Events (CustomEvent detail):
 //   'status'  { state: 'listening' | 'loading' (pct) | 'transcribing' | 'thinking' | 'speaking' | 'sending' | 'idle' }
 //   'question' { text }      'answer' { text, pokemon, kind }      'error' { message }
-import { AdpcmState, adpcmDecode, adpcmEncode } from './adpcm.js';
-import { answerQuestion } from './pokedex-brain.js';
-import { loadListener, preloadNaturalVoice, preloadSpeaker, speak, transcribe } from './pokedex-speech.js';
+import { AdpcmState, adpcmDecode, adpcmEncode } from './adpcm.js?v=b6f087b2';
+import { answerQuestion } from './pokedex-brain.js?v=b6f087b2';
+import { loadListener, preloadNaturalVoice, preloadSpeaker, speak, transcribe } from './pokedex-speech.js?v=b6f087b2';
 
 const MIC_START = 1, MIC_DATA = 2, MIC_END = 3, MIC_CANCEL = 4;
 

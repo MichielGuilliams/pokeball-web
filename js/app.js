@@ -1,10 +1,10 @@
-import { PokeballBLE } from './pokeball-ble.js';
-import { VoiceRecorder, playPcm } from './recorder.js';
-import { t, tErr, gameName, gameDesc, getLang, setLang, applyStatic } from './i18n.js';
-import { Pokedex } from './pokedex.js';
-import { matchGame } from './voice-games.js';
-import { setVoiceFx, VOICE_FX_DEFAULTS } from './pokedex-speech.js';
-import { FlightGame } from './flight.js';
+import { PokeballBLE } from './pokeball-ble.js?v=b6f087b2';
+import { VoiceRecorder, playPcm } from './recorder.js?v=b6f087b2';
+import { t, tErr, gameName, gameDesc, getLang, setLang, applyStatic } from './i18n.js?v=b6f087b2';
+import { Pokedex } from './pokedex.js?v=b6f087b2';
+import { matchGame } from './voice-games.js?v=b6f087b2';
+import { setVoiceFx, VOICE_FX_DEFAULTS } from './pokedex-speech.js?v=b6f087b2';
+import { FlightGame } from './flight.js?v=b6f087b2';
 
 const $ = (s) => document.querySelector(s);
 const ble = new PokeballBLE();
@@ -1153,7 +1153,8 @@ function renderPokedex() {
   $('#pokedex-hint').textContent = state.info && state.info.mic === false ? t('pokedex.noMic') : t('pokedex.hint');
   const s = pdx.status;
   const statusText = !s ? ''
-    : s.state === 'error' ? t('pokedex.error', { msg: tErr(s.message) })
+    // With the transfer mode, so a report tells which way it was sent
+    : s.state === 'error' ? t('pokedex.error', { msg: tErr(s.message) + (ble.lastTransferMode ? ` [${ble.lastTransferMode}]` : '') })
     : s.state === 'ready' ? t('pokedex.ready')
     : s.state === 'idle' ? '' : t('pokedex.s.' + s.state, { pct: s.pct ?? 0 });
   $('#pokedex-status').textContent = statusText;
