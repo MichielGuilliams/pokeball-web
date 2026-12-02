@@ -172,12 +172,12 @@ export class Pokedex extends EventTarget {
       await this._speakAndSend(lang === 'nl'
         ? 'Pokédex actief. Piekatsjoe. Type: elektrisch. Lengte: 40 centimeter. Gewicht: 6 kilo. Evolueert in Raitsjoe.'
         : 'Hello! I am the Pokédex. Pikachu, the Mouse Pokémon. It is an electric type Pokémon.', lang, true);
+      this._emit('status', { state: 'idle' });
     } catch (e) {
-      this._emit('error', { message: e.message || String(e) });
+      this._emit('error', { message: e.message || String(e) });   // stays visible under the button
       throw e;
     } finally {
       this.busy = false;
-      this._emit('status', { state: 'idle' });
     }
   }
 }

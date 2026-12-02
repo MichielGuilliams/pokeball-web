@@ -1,6 +1,6 @@
 {
-    "version":  "0.7.17",
+    "version":  "0.7.20",
     "file":  "pokeball.bin",
-    "notes":  "Parental lock; Sky Pilot with creatures and leaderboard",
+    "notes":  "Upload status shows the Bluetooth connection interval",
     "date":  "2026-12-02"
 }

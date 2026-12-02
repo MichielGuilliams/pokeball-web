@@ -9,6 +9,10 @@ const XFER_DATA_UUID = uuid('0005');
 
 const CHUNK = 480; // fits in one ATT write when the MTU is 517 (Chrome default)
 
+// Bluefy (iPad/iPhone) can't parse a typed-array view into a bigger buffer
+// ("Unable to parse characteristic data"): always write an exact ArrayBuffer.
+const exact = (u8) => (u8.byteOffset === 0 && u8.byteLength === u8.buffer.byteLength ? u8 : u8.slice()).buffer;
+
 export class PokeballBLE extends EventTarget {
   constructor() {
     super();
@@ -19,6 +23,11 @@ export class PokeballBLE extends EventTarget {
 
   static supported() {
     return !!(navigator.bluetooth && navigator.bluetooth.requestDevice);
+  }
+
+  // Apple's Bluetooth stack (iPadOS reports itself as "Macintosh" with touch)
+  static apple() {
+    return /iPhone|iPad|iPod|Macintosh|Mac OS X/.test(navigator.userAgent);
   }
 
   get connected() {
@@ -59,7 +68,9 @@ export class PokeballBLE extends EventTarget {
       await this.chars[key].startNotifications();
     }
     this.dispatchEvent(new Event('connected'));
-    await this.command({ cmd: 'get_info', time: Math.floor(Date.now() / 1000) });
+    // apple: iPad/iPhone/Mac only accept a slower connection interval (15 ms+);
+    // everything else gets the fast one (firmware >= 0.7.19)
+    await this.command({ cmd: 'get_info', time: Math.floor(Date.now() / 1000), apple: PokeballBLE.apple() });
   }
 
   disconnect() {
@@ -81,7 +92,7 @@ export class PokeballBLE extends EventTarget {
 
   command(obj) {
     const data = new TextEncoder().encode(JSON.stringify(obj));
-    return this._enqueue(() => this.chars.command.writeValueWithResponse(data));
+    return this._enqueue(() => this.chars.command.writeValueWithResponse(exact(data)));
   }
 
   _waitFor(pred, timeoutMs) {
@@ -100,7 +111,7 @@ export class PokeballBLE extends EventTarget {
 
   _xferCtrl(obj) {
     const data = new TextEncoder().encode(JSON.stringify(obj));
-    return this._enqueue(() => this.chars.xferCtrl.writeValueWithResponse(data));
+    return this._enqueue(() => this.chars.xferCtrl.writeValueWithResponse(exact(data)));
   }
 
   /**
@@ -147,8 +158,10 @@ export class PokeballBLE extends EventTarget {
       laneValue = Math.min(laneValue, n * ready.dle - 7);
     }
     const chunkSize = useLanes ? laneValue - 4 : fast ? Math.min(512, ready.mtu - 3) : CHUNK;
-    const describe = (n) => useLanes ? `${n} lane${n > 1 ? 's' : ''}, ${chunkSize} B packets`
-      : fast ? `fast, MTU ${ready.mtu}` : 'compatible';
+    // itvl (0.7.20+): the connection interval the phone/PC chose, in ms
+    const itvl = ready.itvl ? `, interval ${ready.itvl} ms` : '';
+    const describe = (n) => (useLanes ? `${n} lane${n > 1 ? 's' : ''}, ${chunkSize} B packets`
+      : fast ? `fast, MTU ${ready.mtu}` : 'compatible') + itvl;
     this.lastTransferMode = describe(lanes.length);
 
     let failed = null;
@@ -212,7 +225,7 @@ export class PokeballBLE extends EventTarget {
       const parallel = busy.some(Boolean);
       const t = performance.now();
       st.inflightSum += busy.filter(Boolean).length + 1;
-      busy[l] = lanes[l].writeValueWithoutResponse(pkt).then(
+      busy[l] = lanes[l].writeValueWithoutResponse(exact(pkt)).then(
         () => { busy[l] = null; st.writes++; st.latSum += performance.now() - t; },
         (e) => {
           busy[l] = null;
@@ -229,7 +242,7 @@ export class PokeballBLE extends EventTarget {
     const flushRetries = async () => {
       while (busy.some(Boolean)) await Promise.race(busy.filter(Boolean));
       if (laneError) throw laneError;
-      while (retry.length) await lanes[0].writeValueWithoutResponse(retry.shift());
+      while (retry.length) await lanes[0].writeValueWithoutResponse(exact(retry.shift()));
     };
     const freeLane = async () => {
       while (true) {
@@ -257,11 +270,11 @@ export class PokeballBLE extends EventTarget {
           if (end - acked > ready.win) await timedWait(() => end - acked <= ready.win);
           const t = performance.now();
           st.inflightSum += 1;
-          await this._enqueue(() => dataChar.writeValueWithoutResponse(chunk));
+          await this._enqueue(() => dataChar.writeValueWithoutResponse(exact(chunk)));
           st.writes++;
           st.latSum += performance.now() - t;
         } else {
-          await this._enqueue(() => dataChar.writeValueWithResponse(chunk));
+          await this._enqueue(() => dataChar.writeValueWithResponse(exact(chunk)));
           onProgress?.(end, total);
         }
       }
