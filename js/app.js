@@ -1,0 +1,1151 @@
+import { PokeballBLE } from './pokeball-ble.js';
+import { VoiceRecorder, playPcm } from './recorder.js';
+import { t, tErr, gameName, gameDesc, getLang, setLang, applyStatic } from './i18n.js';
+import { Pokedex } from './pokedex.js';
+import { matchGame } from './voice-games.js';
+import { setVoiceFx, VOICE_FX_DEFAULTS } from './pokedex-speech.js';
+import { FlightGame } from './flight.js';
+
+const $ = (s) => document.querySelector(s);
+const ble = new PokeballBLE();
+
+const state = {
+  info: null,
+  games: [],
+  players: [],          // {id, name, color, clip, active, pcm?}
+  playersDirty: false,
+  current: null,
+  manifest: null,
+  sd: false,
+  tracks: [],           // {i, name, size}
+  scores: [],           // {i, game, players?, rank, score, time?, names}
+  scoreGame: 'pass_to', // leaderboard shown
+  scoreTab: null,       // number of players shown; null = the players ticked now
+  lastResult: null,     // the last {t:'result'} message
+  space: null,          // {freeMB, totalMB}
+  playingTrack: null,   // index while the music player runs
+  uploading: false,
+  conn: 'none',         // none | connecting | connected
+  lastGameMsg: null,    // last {t:'game'} message, for the "now playing" line
+  banner: null,         // {key, vars} of the "no Bluetooth" banner
+};
+
+const DEFAULT_COLORS = ['#ff0000', '#0050ff', '#00c000', '#ffb000', '#a000ff', '#ff40a0', '#00d0d0', '#ffffff'];
+// Pass To... level defaults [max, min] seconds; keep in sync with games/pass_to.c
+const PASS_TO_TIMES = { 1: [20, 10], 2: [12, 6], 3: [7, 3] };
+const ENDLESS = 4;     // Pass To... level; scores go on the leaderboard (firmware 0.7.9)
+const hasEndless = () => !!state.info && cmpVersion(state.info.fw, '0.7.9') >= 0;
+const hasFails = () => !!state.info && cmpVersion(state.info.fw, '0.7.13') >= 0;
+const gameOpts = {};   // game id -> { fieldClass: value }, survives re-renders
+
+const statusText = (msg) => (msg && t('st.' + msg) !== 'st.' + msg ? t('st.' + msg) : '');
+
+// ------------------------------------------------------------ helpers
+
+function toast(text, ms = 2500) {
+  const t = $('#toast');
+  t.textContent = text;
+  t.hidden = false;
+  clearTimeout(toast.timer);
+  toast.timer = setTimeout(() => (t.hidden = true), ms);
+}
+
+function newId() {
+  const a = 'abcdefghijklmnopqrstuvwxyz0123456789';
+  let s = '';
+  for (let i = 0; i < 8; i++) s += a[Math.floor(Math.random() * a.length)];
+  return s;
+}
+
+function cmpVersion(a, b) {
+  const pa = String(a).replace(/^v/, '').split(/[.-]/).map((x) => parseInt(x, 10) || 0);
+  const pb = String(b).replace(/^v/, '').split(/[.-]/).map((x) => parseInt(x, 10) || 0);
+  for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+    if ((pa[i] || 0) !== (pb[i] || 0)) return (pa[i] || 0) - (pb[i] || 0);
+  }
+  return 0;
+}
+
+// Transfer details (speed, mode, write timing, the ball's side) only with
+// ?debug in the address, e.g. http://localhost:8321/?debug
+const DEBUG = new URLSearchParams(location.search).has('debug');
+function transferDebug(bytesPerSec) {
+  if (!DEBUG) return '';
+  return `\n${(bytesPerSec / 1024).toFixed(1)} KB/s · ${ble.lastTransferMode || ''}\n${ble.transferStats?.() || ''}`;
+}
+
+async function safe(fn) {
+  try { await fn(); } catch (e) { console.error(e); toast(tErr(e.message || String(e)), 4000); }
+}
+
+// ------------------------------------------------------------ connection
+
+function renderConn() {
+  $('#btn-connect').textContent = t(state.conn === 'connected' ? 'btn.disconnect' : 'btn.connect');
+  if (state.conn === 'connected' && state.info) { renderInfo(); return; }
+  $('#status-line').textContent = t(state.conn === 'connecting' ? 'status.connecting'
+    : state.conn === 'connected' ? 'status.connected' : 'status.notConnected');
+  renderBattery();
+}
+
+$('#btn-connect').addEventListener('click', () => safe(async () => {
+  if (ble.connected) { ble.disconnect(); return; }
+  state.conn = 'connecting';
+  renderConn();
+  try { await ble.connect(); } catch (e) { if (!ble.connected) { state.conn = 'none'; renderConn(); } throw e; }
+}));
+
+ble.addEventListener('connected', () => {
+  document.body.classList.add('connected');
+  state.conn = 'connected';
+  renderConn();
+});
+
+ble.addEventListener('disconnected', () => {
+  document.body.classList.remove('connected');
+  state.conn = 'none';
+  state.info = null;
+  flight?.lost();
+  $('#btn-menu').classList.remove('has-update');
+  for (const id of ['#sum-sound', '#sum-device']) $(id).textContent = '';
+  $('#sum-device').classList.remove('alert');
+  renderMotion();
+  renderTemp();
+  renderConn();
+});
+
+ble.addEventListener('message', (e) => handleMessage(e.detail));
+
+function handleMessage(m) {
+  switch (m.t) {
+    case 'info':
+      if (!state.info && m.mic) setTimeout(() => autoPrepare(), 0);   // voice commands + Pokédex ready sooner
+      state.info = m;
+      state.current = m.game;
+      renderInfo();
+      renderGames();
+      checkFirmware();
+      syncFlight();
+      break;
+    case 'pad':
+      flight?.pad(m);
+      break;
+    case 'sensors':   // every 10 s: temperature and battery (fields only when measured)
+      if (state.info) {
+        for (const k of ['temp', 'bat', 'mv', 'chg']) {
+          if (k in m) state.info[k] = m[k]; else delete state.info[k];
+        }
+        renderTemp();
+        renderBattery();
+      }
+      break;
+    case 'games':
+      state.games = new Array(m.count);
+      break;
+    case 'gamedef':
+      state.games[m.i] = m;
+      if (state.games.every(Boolean)) renderGames();
+      break;
+    case 'players':
+      if (!state.playersDirty) state.players = new Array(m.count);
+      if (m.count === 0 && !state.playersDirty) renderPlayers();
+      break;
+    case 'player':
+      if (state.playersDirty) break;
+      state.players[m.i] = { id: m.id, name: m.name, color: m.color, clip: m.clip, active: m.active !== false };
+      if (state.players.every(Boolean)) renderPlayers();
+      break;
+    case 'game': {
+      if (m.msg === 'started' || m.msg === 'stopped') state.current = m.game;
+      if (m.msg === 'started' && m.game === 'pokedex') autoPrepare();   // also when started on the ball
+      if (m.msg === 'track') { state.current = 'music'; state.playingTrack = m.i; }
+      if (state.current !== 'music') state.playingTrack = null;
+      state.lastGameMsg = m;
+      renderNowPlaying();
+      renderGames();
+      renderTracks();
+      renderPokedex();
+      syncFlight();
+      break;
+    }
+    case 'tracks':
+      state.sd = m.sd;
+      state.space = { freeMB: m.freeMB, totalMB: m.totalMB };
+      state.tracks = new Array(m.count);
+      if (m.count === 0) { renderTracks(); renderGames(); }
+      break;
+    case 'track':
+      state.tracks[m.i] = m;
+      if (state.tracks.every(Boolean)) renderTracks();
+      if (!state.tracks.includes(undefined)) renderGames();   // songs for Freeze Dance
+      break;
+    case 'scores':
+      state.scores = new Array(m.count);
+      if (m.count === 0) renderScores();
+      break;
+    case 'score':
+      state.scores[m.i] = m;
+      if (!state.scores.includes(undefined)) renderScores();
+      break;
+    case 'result':
+      showResult(m);
+      break;
+    case 'calib':
+      if (m.ok) {
+        if (state.info) state.info.imuCal = true;
+        renderMotion();
+        toast(t('calib.done', { g: m.before.toFixed(3), dps: m.gyro.toFixed(1) }), 6000);
+      } else {
+        toast(t(m.msg === 'moved' ? 'calib.moved' : 'calib.failed'), 5000);
+      }
+      break;
+    case 'error':
+      toast(t('ballSays', { msg: tErr(m.msg) }), 4000);
+      break;
+  }
+}
+
+function renderNowPlaying() {
+  const m = state.lastGameMsg;
+  const g = state.games.find((x) => x && x.id === state.current);
+  if (!g || !m) { $('#now-playing').textContent = t('play.nothing'); return; }
+  let txt = m.msg === 'track' ? '♪ ' + songTitle(m.name) : statusText(m.msg);
+  if (typeof m.score === 'number') txt += ' ' + t(m.msg === 'catch' ? 'play.catches'
+    : g.id === 'freeze_dance' ? (m.score === 1 ? 'play.fail' : 'play.fails') : 'play.score', { n: m.score });
+  $('#now-playing').textContent = `${gameName(g)}${txt ? ' — ' + txt : ''}`;
+}
+
+function renderInfo() {
+  const i = state.info;
+  $('#status-line').textContent = t('status.info', { fw: i.fw, imu: i.imu ? '✓' : '✗' });
+  $('#volume').value = i.vol;
+  $('#volume-val').textContent = i.vol;
+  $('#sum-sound').textContent = `${i.vol}%`;
+  $('#lights-row').hidden = !('lights' in i);
+  $('#lights').checked = i.lights !== false;
+  const facts = [
+    ['device.fw', i.fw],
+    ['device.idf', i.idf],
+    ['device.audio', t(i.audio ? 'word.ok' : 'word.notFound')],
+    ['device.mic', t(i.mic ? 'word.ok' : 'word.notFound')],
+    ['device.storage', t(i.storage ? 'word.ok' : 'word.notMounted')],
+    ['device.sd', t(i.sd ? 'word.ok' : 'word.notFound')],
+    ['device.imu', t(i.imu ? 'word.ok' : 'word.notConnected')],
+  ];
+  $('#device-info').replaceChildren(...facts.flatMap(([key, val]) => {
+    const dt = document.createElement('dt');
+    const dd = document.createElement('dd');
+    dt.textContent = t(key);
+    dd.textContent = val;
+    return [dt, dd];
+  }));
+  renderMotion();
+  renderTemp();
+  renderBattery();
+}
+
+// Battery: header icon + line in the settings menu (only when the ball measures it)
+function renderBattery() {
+  const sl = state.conn === 'connected' ? state.info?.slept : null;
+  for (const el of document.querySelectorAll('.sleep-row')) el.hidden = !sl;
+  $('#sleep-line').textContent = sl ? t('battery.slept', {
+    h: Math.floor(sl.min / 60), m: sl.min % 60,
+    from: sl.from, to: sl.to, v1: (sl.fromMv / 1000).toFixed(2), v2: (sl.toMv / 1000).toFixed(2),
+  }) : '';
+  const i = state.conn === 'connected' ? state.info : null;
+  const has = !!i && typeof i.bat === 'number';
+  const box = $('#battery');
+  box.hidden = !has;
+  if (!has) {
+    $('#battery-line').textContent = i ? t('battery.none') : '–';
+    $('#sum-power').textContent = '';
+    return;
+  }
+  const pct = Math.max(0, Math.min(100, Math.round(i.bat)));
+  box.querySelector('.bat-fill').style.width = `calc(${pct}% - 2px)`;
+  box.querySelector('.bat-pct').textContent = `${pct}%`;
+  box.classList.toggle('charging', !!i.chg);
+  box.classList.toggle('low', pct <= 15);
+  box.classList.toggle('mid', pct > 15 && pct <= 40);
+  const txt = t(i.chg ? 'battery.charging' : 'battery.level', { pct, v: (i.mv / 1000).toFixed(2) });
+  box.title = `${t('settings.battery')}: ${txt}`;
+  $('#sum-power').textContent = `${i.chg ? '⚡ ' : ''}${pct}%`;
+  $('#battery-line').textContent = txt;
+}
+
+// Temperature from the motion sensor chip (only when it is connected)
+function renderTemp() {
+  const c = state.info && state.info.temp;
+  $('#temp-line').textContent = typeof c === 'number'
+    ? t('settings.temp', { c: c.toFixed(1) })
+    : '–';
+}
+
+function renderMotion() {
+  const i = state.conn === 'connected' ? state.info : null;
+  let txt = '–';
+  if (i && !i.imu) txt = t('word.notConnected');
+  else if (i && 'imuCal' in i) txt = t(i.imuCal ? 'cal.yes' : 'cal.no');
+  $('#cal-line').textContent = txt;
+  $('#sum-motion').textContent = i ? (txt === '–' ? '' : txt) : '';
+  $('#btn-calibrate').disabled = !!i && !i.imu;
+}
+
+// ------------------------------------------------------------ games
+
+// Endless always has the same times: hide the min/max fields
+function showTimes(opts) {
+  const endless = Number(opts.querySelector('.o-level').value) === ENDLESS;
+  for (const c of ['.o-min', '.o-max']) opts.querySelector(c).closest('label').hidden = endless;
+}
+
+function renderGames() {
+  const box = $('#games');
+  box.innerHTML = '';
+  for (const g of state.games) {
+    if (!g) continue;
+    const disabled = g.imu && state.info && !state.info.imu;
+    const el = document.createElement('div');
+    el.className = 'game' + (state.current === g.id ? ' active' : '');
+    el.style.setProperty('--game-color', g.color);
+    el.innerHTML = `<h3></h3><p></p>`;
+    el.querySelector('h3').textContent = gameName(g);
+    el.querySelector('p').textContent = gameDesc(g);
+    if (state.current === g.id) {
+      const now = document.createElement('div');
+      now.className = 'now';
+      now.textContent = t('game.nowPlaying');
+      el.querySelector('h3').after(now);
+    }
+    if (g.id === 'hot_potato') {
+      const o = document.createElement('div');
+      o.className = 'opts';
+      o.innerHTML = `<label>min <input type="number" class="o-min" value="10" min="3" max="120">s</label>
+                     <label>max <input type="number" class="o-max" value="25" min="3" max="180">s</label>`;
+      el.appendChild(o);
+    }
+    if (g.id === 'freeze_dance' && hasEndless()) {   // same firmware version
+      const o = document.createElement('div');
+      o.className = 'opts';
+      o.innerHTML = `<label>${t('freeze.react')} <input type="number" class="o-react" value="1" min="0" max="10" step="0.5">s</label>`;
+      o.querySelector('label').title = t('freeze.reactTitle');
+      const songs = state.tracks.filter((x) => x?.dance);
+      if (hasShakeScores()) {     // same firmware version
+        const label = document.createElement('label');
+        const sel = document.createElement('select');
+        sel.className = 'o-song';
+        const add = (value, text) => sel.add(new Option(text, value));
+        if (songs.length) add('random', t('freeze.random'));
+        add('tune', t('freeze.tune'));
+        for (const s of songs) add(s.name, songTitle(s.name));
+        label.append(t('freeze.music') + ' ', sel);
+        o.prepend(label);
+      }
+      if (hasFails()) {
+        const label = document.createElement('label');
+        label.title = t('freeze.failsTitle');
+        label.innerHTML = `${t('freeze.fails')} <input type="number" class="o-fails" value="3" min="0" max="99">`;
+        o.append(label);
+      }
+      el.appendChild(o);
+    }
+    if (g.id === 'pass_to') {
+      const o = document.createElement('div');
+      o.className = 'opts';
+      o.innerHTML = `<label><select class="o-level">
+                       <option value="1">${t('pass.easy')}</option>
+                       <option value="2" selected>${t('pass.normal')}</option>
+                       <option value="3">${t('pass.hard')}</option>
+                       ${hasEndless() ? `<option value="4">${t('pass.endless')}</option>` : ''}
+                     </select></label>
+                     <label>max <input type="number" class="o-max" min="2" max="120">s</label>
+                     <label>min <input type="number" class="o-min" min="2" max="120">s</label>`;
+      const lvl = o.querySelector('.o-level');
+      const fill = () => {
+        const [max, min] = PASS_TO_TIMES[lvl.value] || [];
+        if (!max) return;   // endless: fixed times
+        o.querySelector('.o-max').value = max;
+        o.querySelector('.o-min').value = min;
+      };
+      lvl.addEventListener('change', () => { fill(); showTimes(o); });
+      fill();
+      o.title = t('pass.timesTitle');
+      el.appendChild(o);
+    }
+    // The cards are redrawn on every ball message: keep what the user picked
+    const opts = el.querySelector('.opts');
+    if (opts) {
+      const saved = gameOpts[g.id] || {};
+      for (const f of opts.querySelectorAll('input, select')) {
+        if (saved[f.className] !== undefined) f.value = saved[f.className];
+        if (f.tagName === 'SELECT' && f.selectedIndex < 0) f.selectedIndex = 0;   // that song is gone
+      }
+      if (g.id === 'pass_to') showTimes(opts);
+      opts.addEventListener('change', () => {
+        gameOpts[g.id] = Object.fromEntries(
+          [...opts.querySelectorAll('input, select')].map((f) => [f.className, f.value]));
+      });
+    }
+    if (disabled) {
+      const n = document.createElement('div');
+      n.className = 'needs';
+      n.textContent = t('game.needsImu');
+      el.appendChild(n);
+    }
+    const b = document.createElement('button');
+    b.className = 'primary';
+    b.textContent = t(state.current === g.id ? 'game.restart' : 'game.play');
+    b.disabled = disabled;
+    b.addEventListener('click', () => safe(async () => {
+      const options = {};
+      if (g.id === 'hot_potato') {
+        options.min = parseInt(el.querySelector('.o-min').value, 10);
+        options.max = parseInt(el.querySelector('.o-max').value, 10);
+      }
+      if (g.id === 'freeze_dance') {
+        const react = parseFloat(el.querySelector('.o-react')?.value);
+        if (react >= 0) options.react_ms = Math.round(Math.min(react, 10) * 1000);
+        const song = el.querySelector('.o-song')?.value;
+        if (song) options.song = song;
+        const fails = parseInt(el.querySelector('.o-fails')?.value, 10);
+        if (fails >= 0) options.fails = Math.min(fails, 99);
+      }
+      if (g.id === 'pass_to') {
+        options.level = parseInt(el.querySelector('.o-level').value, 10);
+        if (options.level !== ENDLESS) {
+          options.min = parseInt(el.querySelector('.o-min').value, 10);
+          options.max = parseInt(el.querySelector('.o-max').value, 10);
+        }
+      }
+      await ble.command({ cmd: 'start_game', game: g.id, options });
+    }));
+    el.appendChild(b);
+    box.appendChild(el);
+  }
+}
+
+$('#btn-stop').addEventListener('click', () => safe(() => ble.command({ cmd: 'stop_game' })));
+$('#btn-press').addEventListener('click', () => safe(() => ble.command({ cmd: 'button' })));
+
+// ------------------------------------------------------------ Sky Pilot
+
+// The game runs here as long as the ball is in "flight" (also started there)
+let flight = null;
+function syncFlight() {
+  const on = state.current === 'flight';
+  if (on && !flight) {
+    let lastFx = 0;
+    flight = new FlightGame({
+      fx: (name) => {
+        // Small explosions may be skipped: never queue up Bluetooth commands
+        if (!ble.connected || (name === 'kill' && performance.now() - lastFx < 120)) return;
+        lastFx = performance.now();
+        ble.command({ cmd: 'fx', name }).catch((e) => console.warn('fx:', e));
+      },
+      onExit: () => {
+        closeFlight();
+        if (ble.connected) safe(() => ble.command({ cmd: 'stop_game' }));
+      },
+    });
+  } else if (!on) closeFlight();
+}
+function closeFlight() {
+  flight?.close();
+  flight = null;
+}
+
+// ------------------------------------------------------------ leaderboard
+
+const tabLabel = (n) => (n === 0 ? t('scores.noNames') : n === 1 ? t('scores.onePlayer') : t('scores.players', { n }));
+const scoreGameName = (id) => gameName(state.games.find((g) => g?.id === id) || { id, name: id === 'shake_it' ? 'Shake It!' : 'Pass To...' });
+const hasShakeScores = () => !!state.info && cmpVersion(state.info.fw, '0.7.12') >= 0;
+// Shake It!: tenths of a second
+const fmtScore = (game, score) => (game === 'shake_it'
+  ? `${(score / 10).toLocaleString(getLang(), { minimumFractionDigits: 1, maximumFractionDigits: 1 })} s` : String(score));
+
+function scoreButtons(box, items, active, label, pick) {
+  $(box).replaceChildren(...items.map((x) => {
+    const b = document.createElement('button');
+    b.textContent = label(x);
+    b.classList.toggle('active', x === active);
+    b.setAttribute('aria-pressed', String(x === active));
+    b.addEventListener('click', () => { pick(x); renderScores(); });
+    return b;
+  }));
+}
+
+function renderScores() {
+  if (state.info) {
+    $('#sec-scores').hidden = !hasEndless();
+    $('#score-games').hidden = !hasShakeScores();
+    if (!hasShakeScores()) state.scoreGame = 'pass_to';
+  }
+  const game = state.scoreGame;
+  scoreButtons('#score-games', ['pass_to', 'shake_it'], game, scoreGameName, (g) => { state.scoreGame = g; });
+  $('#scores-hint').textContent = t(game === 'shake_it' ? 'scores.hintShake' : 'scores.hint');
+
+  let rows = state.scores.filter((s) => s && (s.game || 'pass_to') === game);
+  const isNew = (s) => {
+    const r = state.lastResult;
+    return !!r && (r.game || 'pass_to') === game && r.rank === s.rank && (game === 'shake_it' || r.players === s.players);
+  };
+  // Pass To...: a list per number of players
+  $('#score-tabs').hidden = game !== 'pass_to';
+  if (game === 'pass_to') {
+    const playing = state.players.filter((p) => p?.active).length;
+    const counts = [...new Set([...rows.map((s) => s.players), playing])].sort((a, b) => a - b);
+    let tab = state.scoreTab ?? playing;
+    if (!counts.includes(tab)) tab = playing;
+    state.shownScoreTab = tab;
+    scoreButtons('#score-tabs', counts, tab, tabLabel, (n) => { state.scoreTab = n; });
+    rows = rows.filter((s) => s.players === tab);
+  }
+  rows.sort((a, b) => a.rank - b.rank);
+
+  $('#scores').replaceChildren(...rows.map((s) => {
+    const li = document.createElement('li');
+    li.classList.toggle('new', isNew(s));
+    const cell = (cls, text) => {
+      const e = document.createElement('span');
+      e.className = cls;
+      e.textContent = text;
+      li.appendChild(e);
+    };
+    cell('s-rank', ['🥇', '🥈', '🥉'][s.rank] || `${s.rank + 1}`);
+    cell('s-score', fmtScore(game, s.score));
+    cell('s-names', s.names || (game === 'shake_it' ? t('scores.noNames') : ''));
+    cell('s-date', s.time ? new Date(s.time * 1000).toLocaleDateString(getLang(), { day: 'numeric', month: 'short', year: 'numeric' }) : '');
+    return li;
+  }));
+  $('#scores-empty').textContent = rows.length ? '' : t(game === 'shake_it' ? 'scores.emptyShake' : 'scores.empty');
+  $('#btn-scores-clear').hidden = !rows.length;
+}
+
+function showResult(m) {
+  state.lastResult = m;
+  state.scoreGame = m.game || 'pass_to';
+  if (state.scoreGame === 'pass_to') state.scoreTab = m.players;
+  renderScores();
+  if (state.scoreGame === 'shake_it') {
+    const text = (m.names ? m.names + ': ' : '') + fmtScore('shake_it', m.score);
+    toast(m.rank === 0 ? t('scores.recordShake', { text }) : m.rank > 0 ? t('scores.rankedShake', { text, rank: m.rank + 1 }) : text, 5000);
+  } else {
+    toast(m.rank === 0 ? t('scores.record', { n: m.score })
+      : m.rank > 0 ? t('scores.ranked', { n: m.score, rank: m.rank + 1 })
+        : t('scores.result', { n: m.score }), 5000);
+  }
+}
+
+$('#btn-scores-clear').addEventListener('click', () => safe(async () => {
+  const shake = state.scoreGame === 'shake_it';
+  const list = shake ? scoreGameName('shake_it') : tabLabel(state.shownScoreTab);
+  const players = state.shownScoreTab;
+  if (!confirm(t('scores.clearConfirm', { list }))) return;
+  state.lastResult = null;
+  await ble.command(shake ? { cmd: 'clear_scores', game: 'shake_it' } : { cmd: 'clear_scores', players });
+}));
+
+// ------------------------------------------------------------ players
+
+// Choosing who plays needs firmware 0.7.8 on the ball
+const canChoosePlayers = () => !!state.info && cmpVersion(state.info.fw, '0.7.8') >= 0;
+
+function renderPlayersBar() {
+  const n = state.players.filter((p) => p?.active).length;
+  $('#players-bar').hidden = !canChoosePlayers() || !state.players.length;
+  $('#players-count').textContent = n === 0 ? t('players.countNone')
+    : t('players.count', { n, total: state.players.length });
+  document.querySelectorAll('#players .player').forEach((li, i) => {
+    const on = !canChoosePlayers() || !!state.players[i]?.active;
+    li.classList.toggle('benched', !on);
+    li.querySelector('.p-active').checked = on;
+  });
+  renderScores();   // the list for this number of players
+}
+
+// Saved on the ball at once (the other player changes wait for "Save to ball").
+// Not saved players are unknown there: theirs is sent after saving.
+async function sendActive() {
+  if (!canChoosePlayers()) return;
+  await ble.command({ cmd: 'set_active', ids: state.players.filter((p) => p.active).map((p) => p.id) });
+}
+
+function setPlaying(change) {
+  return safe(async () => {
+    const before = state.players.map((p) => [p, p.active]);
+    change();
+    state.scoreTab = null;
+    renderPlayersBar();
+    try { await sendActive(); } catch (e) {
+      for (const [p, was] of before) p.active = was;
+      renderPlayersBar();
+      throw e;
+    }
+  });
+}
+$('#btn-players-all').addEventListener('click', () => setPlaying(() => state.players.forEach((p) => { p.active = true; })));
+$('#btn-players-none').addEventListener('click', () => setPlaying(() => state.players.forEach((p) => { p.active = false; })));
+
+function renderPlayers() {
+  const ul = $('#players');
+  ul.innerHTML = '';
+  state.players.forEach((p, idx) => {
+    const li = $('#tpl-player').content.firstElementChild.cloneNode(true);
+    applyStatic(li);
+    const color = li.querySelector('.p-color');
+    const name = li.querySelector('.p-name');
+    const rec = li.querySelector('.p-rec');
+    const badge = li.querySelector('.p-badge');
+    const active = li.querySelector('.p-active');
+    active.hidden = !canChoosePlayers();
+    active.addEventListener('change', () => setPlaying(() => { p.active = active.checked; }));
+    color.value = p.color;
+    name.value = p.name;
+    badge.textContent = t(p.pcm ? 'player.badgeNew' : p.clip ? 'player.badgeOk' : 'player.badgeNone');
+    badge.classList.toggle('pending', !!p.pcm);
+
+    color.addEventListener('input', () => { p.color = color.value; markDirty(); });
+    name.addEventListener('input', () => { p.name = name.value; markDirty(); });
+    li.querySelector('.p-del').addEventListener('click', () => {
+      state.players.splice(idx, 1); markDirty(); renderPlayers();
+    });
+    li.querySelector('.p-play').addEventListener('click', () => safe(async () => {
+      if (p.pcm) { playPcm(p.pcm); return; }         // not uploaded yet: preview here
+      await ble.command({ cmd: 'announce', index: idx });
+    }));
+
+    // Hold to record (mouse + touch)
+    let recorder = null;
+    const startRec = (ev) => {
+      ev.preventDefault();
+      if (recorder) return;
+      recorder = new VoiceRecorder();
+      rec.classList.add('recording');
+      rec.textContent = t('player.recording');
+      recorder.start().catch((e) => { toast(t('player.mic', { msg: e.message })); recorder = null; rec.classList.remove('recording'); });
+    };
+    const stopRec = () => safe(async () => {
+      if (!recorder) return;
+      const r = recorder;
+      recorder = null;
+      rec.classList.remove('recording');
+      rec.textContent = t('player.rec');
+      const pcm = await r.stop();
+      if (pcm.length < 1600) { toast(t('player.tooShort')); return; }
+      p.pcm = pcm;
+      markDirty();
+      playPcm(pcm);
+      renderPlayers();
+    });
+    rec.addEventListener('pointerdown', startRec);
+    rec.addEventListener('pointerup', stopRec);
+    rec.addEventListener('pointerleave', stopRec);
+    rec.addEventListener('pointercancel', stopRec);
+    rec.addEventListener('contextmenu', (e) => e.preventDefault());
+
+    ul.appendChild(li);
+  });
+  renderPlayersBar();
+}
+
+function markDirty() {
+  state.playersDirty = true;
+  renderSaveBtn();
+}
+
+function renderSaveBtn() {
+  $('#btn-save-players').textContent = t(state.playersDirty ? 'players.saveDirty' : 'players.save');
+}
+
+$('#btn-add-player').addEventListener('click', () => {
+  const max = state.info?.maxPlayers ?? 8;
+  if (state.players.length >= max) { toast(t('players.max', { max })); return; }
+  state.players.push({ id: newId(), name: '', color: DEFAULT_COLORS[state.players.length % DEFAULT_COLORS.length], clip: false, active: true });
+  markDirty();
+  renderPlayers();
+});
+
+$('#btn-save-players').addEventListener('click', () => safe(async () => {
+  const btn = $('#btn-save-players');
+  btn.disabled = true;
+  try {
+    const players = state.players
+      .filter((p) => p.name.trim())
+      .map((p) => ({ id: p.id, name: p.name.trim(), color: p.color }));
+    // Remember the ticks: the ball's answer to set_players has its own list,
+    // where new players always play
+    const ids = state.players.filter((p) => p.active).map((p) => p.id);
+    await ble.command({ cmd: 'set_players', players });
+    if (canChoosePlayers()) await ble.command({ cmd: 'set_active', ids });
+    for (const p of state.players) {
+      if (!p.pcm || !p.name.trim()) continue;
+      btn.textContent = t('players.uploading', { name: p.name });
+      const bytes = new Uint8Array(p.pcm.buffer, p.pcm.byteOffset, p.pcm.byteLength);
+      await ble.transfer('file', bytes, { path: `names/${p.id}.pcm` });
+      delete p.pcm;
+      p.clip = true;
+    }
+    state.playersDirty = false;
+    renderSaveBtn();
+    toast(t('players.saved'));
+    await ble.command({ cmd: 'get_info', time: Math.floor(Date.now() / 1000) });   // refresh from the ball
+  } finally {
+    btn.disabled = false;
+    if (state.playersDirty) renderSaveBtn();
+  }
+}));
+
+// ------------------------------------------------------------ settings
+
+let volTimer;
+$('#volume').addEventListener('input', (e) => {
+  $('#volume-val').textContent = e.target.value;
+  $('#sum-sound').textContent = `${e.target.value}%`;
+  clearTimeout(volTimer);
+  volTimer = setTimeout(() => safe(() => ble.command({ cmd: 'set_volume', volume: parseInt(e.target.value, 10) })), 250);
+});
+$('#lights').addEventListener('change', (e) => safe(async () => {
+  try { await ble.command({ cmd: 'set_lights', on: e.target.checked }); } catch (err) {
+    e.target.checked = !e.target.checked;
+    throw err;
+  }
+}));
+$('#btn-test').addEventListener('click', () => safe(() => ble.command({ cmd: 'test' })));
+// The ball yawns, sleeps and drops the connection; its button wakes it again
+$('#btn-sleep').addEventListener('click', () => safe(async () => {
+  if (!confirm(t('settings.sleepConfirm'))) return;
+  await ble.command({ cmd: 'sleep' });
+}));
+// The ball measures its sensor offsets while lying still (2 s) and keeps them
+$('#btn-calibrate').addEventListener('click', () => safe(async () => {
+  if (!confirm(t('settings.calibrateConfirm'))) return;
+  await ble.command({ cmd: 'calibrate' });
+  toast(t('calib.busy'), 3000);
+}));
+
+// ------------------------------------------------------------ firmware
+
+async function loadManifest() {
+  try {
+    const r = await fetch('firmware/manifest.json', { cache: 'no-store' });
+    if (r.ok) state.manifest = await r.json();
+  } catch { /* offline or not published */ }
+}
+
+function checkFirmware() {
+  const m = state.manifest;
+  const btn = $('#btn-update');
+  if (!state.info) return;
+  if (!m || !m.version) {
+    $('#fw-text').textContent = t('fw.none', { fw: state.info.fw });
+    $('#sum-device').textContent = state.info.fw;
+    btn.disabled = true;
+    return;
+  }
+  const newer = cmpVersion(m.version, state.info.fw) > 0;
+  $('#btn-menu').classList.toggle('has-update', newer);
+  $('#sum-device').textContent = newer ? t('fw.badge') : state.info.fw;
+  $('#sum-device').classList.toggle('alert', newer);
+  $('#fw-text').textContent = newer
+    ? t('fw.available', { from: state.info.fw, to: m.version, notes: m.notes ? ' — ' + m.notes : '' })
+    : t('fw.upToDate', { fw: state.info.fw });
+  btn.disabled = !newer;
+  btn.textContent = newer ? t('fw.updateTo', { v: m.version }) : t('fw.update');
+}
+
+let flashing = false;
+async function flash(bytes, label) {
+  if (!confirm(t('fw.confirm', { label }))) return;
+  flashing = true;
+  const bar = $('#fw-progress');
+  bar.hidden = false;
+  bar.value = 0;
+  const t0 = performance.now();
+  try {
+    await ble.transfer('ota', bytes, {
+      onProgress: (sent, total) => {
+        bar.value = (sent / total) * 100;
+        const kbps = sent / 1024 / ((performance.now() - t0) / 1000);
+        $('#fw-text').textContent = t('fw.uploading', { pct: Math.round((sent / total) * 100) }) + transferDebug(kbps * 1024);
+      },
+    });
+    $('#fw-text').textContent = t('fw.done');
+  } finally {
+    bar.hidden = true;
+    flashing = false;
+  }
+}
+
+$('#btn-update').addEventListener('click', () => safe(async () => {
+  const m = state.manifest;
+  const r = await fetch('firmware/' + (m.file || 'pokeball.bin'), { cache: 'no-store' });
+  if (!r.ok) throw new Error(t('fw.downloadFail'));
+  await flash(new Uint8Array(await r.arrayBuffer()), m.version);
+}));
+
+$('#fw-file').addEventListener('change', (e) => safe(async () => {
+  const f = e.target.files[0];
+  e.target.value = '';
+  if (f) await flash(new Uint8Array(await f.arrayBuffer()), f.name);
+}));
+
+// ------------------------------------------------------------ music
+
+const MAX_MUSIC_MB = 100;
+
+// "Baby_Shark-01.mp3" -> "Baby Shark-01"
+function songTitle(name) {
+  return String(name || '').replace(/\.mp3$/i, '').replace(/_/g, ' ');
+}
+
+// The ball only accepts A-Z a-z 0-9 _ - ( ) . in names (max 63 chars).
+function musicFileName(name) {
+  let base = name.replace(/\.mp3$/i, '')
+    .normalize('NFD').replace(/[̀-ͯ]/g, '')     // é -> e
+    .replace(/[^A-Za-z0-9_()-]+/g, '_')
+    .replace(/_+/g, '_').replace(/^_+|_+$/g, '');
+  if (!base) base = 'song';
+  return base.slice(0, 55) + '.mp3';
+}
+
+function fmtTime(s) {
+  s = Math.max(0, Math.round(s));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+}
+
+function renderTracks() {
+  const list = $('#tracks');
+  const info = $('#music-info');
+  const playing = state.current === 'music';
+  $('#btn-music-play').textContent = t(playing ? 'music.stop' : 'music.play');
+  $('#btn-prev').disabled = $('#btn-next').disabled = !playing;
+  const canUpload = state.sd && !state.uploading;
+  $('#music-file').disabled = !canUpload;
+  $('#music-file').parentElement.classList.toggle('disabled', !canUpload);
+
+  list.innerHTML = '';
+  if (!state.sd) {
+    info.textContent = t('music.noSd');
+    $('#btn-music-play').disabled = true;
+    return;
+  }
+  $('#btn-music-play').disabled = false;
+  const n = state.tracks.filter(Boolean).length;
+  const space = state.space ? t('music.space', { free: state.space.freeMB, total: state.space.totalMB }) : '';
+  info.textContent = `${n === 1 ? t('music.songsOne') : t('music.songsMany', { n })}${space}. ${t('music.controls')}`;
+  if (state.tracks.some((x) => x && 'dance' in x)) info.textContent += ' ' + t('music.danceHint');
+
+  for (const tr of state.tracks) {
+    if (!tr) continue;
+    const li = document.createElement('li');
+    const isPlaying = playing && state.playingTrack === tr.i;
+    li.className = 'track' + (isPlaying ? ' playing' : '');
+    li.innerHTML = `<button class="t-play" title="${t('music.playThis')}">▶</button>
+                    <span class="t-name"></span><span class="t-size"></span>
+                    <button class="t-dance" title="${t('music.danceTitle')}">💃</button>
+                    <button class="t-del" title="${t('music.deleteTitle')}">🗑</button>`;
+    li.querySelector('.t-name').textContent = (isPlaying ? '♪ ' : '') + songTitle(tr.name);
+    li.querySelector('.t-size').textContent = `${(tr.size / 1048576).toFixed(1)} MB`;
+    const dance = li.querySelector('.t-dance');
+    dance.hidden = !('dance' in tr);      // needs firmware 0.7.12
+    dance.setAttribute('aria-pressed', String(!!tr.dance));
+    dance.addEventListener('click', () => safe(async () => {
+      tr.dance = !tr.dance;
+      renderTracks();
+      renderGames();
+      try { await ble.command({ cmd: 'set_dance', name: tr.name, on: tr.dance }); } catch (e) {
+        tr.dance = !tr.dance;
+        renderTracks();
+        renderGames();
+        throw e;
+      }
+    }));
+    li.querySelector('.t-play').addEventListener('click', () =>
+      safe(() => ble.command({ cmd: 'start_game', game: 'music', options: { track: tr.i } })));
+    li.querySelector('.t-del').addEventListener('click', () => {
+      if (confirm(t('music.deleteConfirm', { name: songTitle(tr.name) }))) {
+        safe(() => ble.command({ cmd: 'delete_music', name: tr.name }));
+      }
+    });
+    list.appendChild(li);
+  }
+}
+
+$('#btn-music-play').addEventListener('click', () => safe(() =>
+  ble.command(state.current === 'music' ? { cmd: 'stop_game' } : { cmd: 'start_game', game: 'music' })));
+$('#btn-prev').addEventListener('click', () => safe(() => ble.command({ cmd: 'music', action: 'prev' })));
+$('#btn-next').addEventListener('click', () => safe(() => ble.command({ cmd: 'music', action: 'next' })));
+
+let uploadAbort = null;
+$('#btn-music-cancel').addEventListener('click', () => uploadAbort?.abort());
+
+$('#music-file').addEventListener('change', (e) => safe(async () => {
+  const files = [...e.target.files];
+  e.target.value = '';
+  if (!files.length) return;
+  const limit = MAX_MUSIC_MB * 1048576;
+  const tooBig = files.filter((f) => f.size > limit);
+  if (tooBig.length) toast(t('music.tooBig', { mb: MAX_MUSIC_MB, names: tooBig.map((f) => f.name).join(', ') }), 5000);
+  const todo = files.filter((f) => f.size <= limit);
+  if (!todo.length) return;
+
+  const totalMB = todo.reduce((a, f) => a + f.size, 0) / 1048576;
+  if (state.space && totalMB > state.space.freeMB) throw new Error(t('music.noSpace'));
+
+  const text = $('#music-upload-text');
+  const bar = $('#music-progress');
+  state.uploading = true;
+  uploadAbort = new AbortController();
+  text.hidden = bar.hidden = false;
+  $('#btn-music-cancel').hidden = false;
+  renderTracks();
+  try {
+    for (const [k, f] of todo.entries()) {
+      const name = musicFileName(f.name);
+      const label = `${todo.length > 1 ? `${k + 1}/${todo.length}: ` : ''}${songTitle(name)}`;
+      text.textContent = t('music.reading', { label });
+      bar.value = 0;
+      const bytes = new Uint8Array(await f.arrayBuffer());
+      const t0 = performance.now();
+      await ble.transfer('music', bytes, {
+        path: name,
+        signal: uploadAbort.signal,
+        onProgress: (sent, total) => {
+          const secs = (performance.now() - t0) / 1000;
+          const bps = sent / Math.max(secs, 0.001);
+          bar.value = (sent / total) * 100;
+          text.textContent = t('music.uploading', { label, pct: Math.round((sent / total) * 100), left: fmtTime((total - sent) / bps) }) +
+            transferDebug(bps);
+        },
+      });
+    }
+    toast(todo.length > 1 ? t('music.uploadedMany', { n: todo.length }) : t('music.uploadedOne'));
+  } finally {
+    state.uploading = false;
+    uploadAbort = null;
+    text.hidden = bar.hidden = true;
+    $('#btn-music-cancel').hidden = true;
+    renderTracks();
+  }
+}));
+
+// ------------------------------------------------------------ start
+
+if (!PokeballBLE.supported()) {
+  const banner = $('#unsupported');
+  const ios = /iPhone|iPad|iPod/.test(navigator.userAgent) ||
+    (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  state.banner = ios ? { key: 'unsupported.ios' }
+    : !window.isSecureContext ? { key: 'unsupported.insecure', vars: { origin: location.origin } }
+    : { key: 'unsupported.generic' };
+  banner.hidden = false;
+  $('#btn-connect').disabled = true;
+}
+loadManifest();
+
+// ------------------------------------------------------------ Pokédex
+
+// The Pokédex voice is the only voice (the robot voice is just the automatic
+// fallback when the Pokédex voice can't be loaded).
+const getVoice = () => 'pokedex';
+
+// Pokédex voice sliders per language: speed, pitch, robot, metallic (tune by ear with
+// the test button). Saved as { nl: {...}, en: {...} }.
+const FX_KEY = 'pokeball-voice-fx';
+const voiceFx = { nl: { ...VOICE_FX_DEFAULTS.nl }, en: { ...VOICE_FX_DEFAULTS.en } };
+try {
+  const saved = JSON.parse(localStorage.getItem(FX_KEY) || '{}');
+  if ('pitch' in saved) Object.assign(voiceFx.nl, saved);   // older single setting = the Dutch one
+  else for (const l of ['nl', 'en']) Object.assign(voiceFx[l], saved[l] || {});
+} catch { /* blocked */ }
+let fxLang = getLang();
+const saveFx = () => { try { localStorage.setItem(FX_KEY, JSON.stringify(voiceFx)); } catch { /* blocked */ } };
+function renderFx() {
+  for (const b of document.querySelectorAll('.fx-lang-btn')) b.classList.toggle('active', b.dataset.lang === fxLang);
+  const v = voiceFx[fxLang];
+  for (const k of Object.keys(v)) {
+    $('#fx-' + k).value = v[k];
+    $('#fx-' + k + '-val').textContent = k === 'pitch' || k === 'speed' ? `×${Number(v[k]).toFixed(2)}` : `${Math.round(v[k] * 100)}%`;
+  }
+  for (const l of ['nl', 'en']) setVoiceFx(l, voiceFx[l]);
+}
+for (const b of document.querySelectorAll('.fx-lang-btn')) {
+  b.addEventListener('click', () => { fxLang = b.dataset.lang; renderFx(); });
+}
+for (const k of Object.keys(VOICE_FX_DEFAULTS.nl)) {
+  $('#fx-' + k).addEventListener('input', (e) => {
+    voiceFx[fxLang][k] = Number(e.target.value);
+    saveFx();
+    renderFx();
+  });
+}
+$('#btn-voice-reset').addEventListener('click', () => {
+  voiceFx[fxLang] = { ...VOICE_FX_DEFAULTS[fxLang] };
+  saveFx();
+  renderFx();
+});
+renderFx();
+$('#btn-voice-test').addEventListener('click', () => safe(() => pokedex.demo(fxLang)));
+
+const pokedex = new Pokedex(ble, getLang, getVoice);
+const pdx = { status: null, question: null, answer: null, preparing: false };   // shown in #sec-pokedex
+
+function renderPokedex() {
+  const running = state.current === 'pokedex';
+  $('#btn-pokedex-start').textContent = t(running ? 'pokedex.stop' : 'pokedex.start');
+  $('#btn-pokedex-start').disabled = !!(state.info && state.info.mic === false);
+  $('#pokedex-hint').textContent = state.info && state.info.mic === false ? t('pokedex.noMic') : t('pokedex.hint');
+  const s = pdx.status;
+  const statusText = !s ? ''
+    : s.state === 'error' ? t('pokedex.error', { msg: tErr(s.message) })
+    : s.state === 'ready' ? t('pokedex.ready')
+    : s.state === 'idle' ? '' : t('pokedex.s.' + s.state, { pct: s.pct ?? 0 });
+  $('#pokedex-status').textContent = statusText;
+  $('#voice-status').textContent = statusText;   // also visible in the ⚙ menu (voice test)
+  // What was heard and the answer text: only in debug mode (?debug in the address)
+  const log = $('#pokedex-log');
+  log.innerHTML = '';
+  log.hidden = !DEBUG;
+  if (!DEBUG) return;
+  for (const [cls, txt] of [['q', pdx.question], ['a', pdx.answer]]) {
+    if (!txt) continue;
+    const p = document.createElement('p');
+    p.className = cls;
+    p.textContent = (cls === 'q' ? '🧒 ' : '📕 ') + txt;
+    log.appendChild(p);
+  }
+}
+
+pokedex.addEventListener('status', (e) => { pdx.status = e.detail; renderPokedex(); });
+pokedex.addEventListener('question', (e) => {
+  const extra = (e.detail.alsoHeard || []).filter((x) => x && x !== e.detail.text);
+  pdx.question = (e.detail.text || '…') + (extra.length ? `  (${extra.join(' / ')})` : '');
+  pdx.answer = null;
+  renderPokedex();
+});
+pokedex.addEventListener('answer', (e) => { pdx.answer = e.detail.text; renderPokedex(); });
+// Voice command from the ball (hold the button while no game runs + say a game)
+pokedex.addEventListener('command', (e) => safe(async () => {
+  const text = e.detail.text || '';
+  const id = matchGame(text, state.games, getLang(), gameName);
+  const g = state.games.find((x) => x && x.id === id);
+  pdx.question = '🎮 ' + (text || '…');
+  pdx.answer = g ? gameName(g) : '—';
+  renderPokedex();
+  if (!g || (g.imu && state.info && !state.info.imu)) {
+    await ble.command({ cmd: 'voice_command', ok: false });
+    return;
+  }
+  await ble.command({ cmd: 'start_game', game: g.id });
+}));
+pokedex.addEventListener('error', (e) => { pdx.status = { state: 'error', message: e.detail.message }; renderPokedex(); });
+
+// Downloads speech recognition + the voice for the current language (once per
+// voice and language; later calls return at once). Also runs by itself when
+// the language changes and when the Pokédex starts.
+let preparing = null;
+function prepareSpeech() {
+  if (preparing) return preparing;
+  let showed = false;
+  preparing = (async () => {
+    try {
+      await pokedex.ensurePrepared((pct) => {
+        showed = true;
+        if (!pokedex.busy) { pdx.status = { state: 'loading', pct }; renderPokedex(); }
+      });
+      if (showed && !pokedex.busy) pdx.status = { state: 'ready' };
+    } catch (e) {
+      pdx.status = { state: 'error', message: e.message };
+      throw e;
+    } finally {
+      preparing = null;
+      renderPokedex();
+    }
+  })();
+  return preparing;
+}
+const autoPrepare = () => { prepareSpeech().catch((e) => console.warn('Speech download:', e)); };
+
+$('#btn-pokedex-start').addEventListener('click', () => safe(async () => {
+  const starting = state.current !== 'pokedex';
+  await ble.command(starting ? { cmd: 'start_game', game: 'pokedex' } : { cmd: 'stop_game' });
+  if (starting) autoPrepare();
+}));
+
+
+$('#pokedex-ask').addEventListener('submit', (e) => {
+  e.preventDefault();
+  const q = $('#pokedex-q').value.trim();
+  if (!q) return;
+  $('#pokedex-q').value = '';
+  safe(() => pokedex.ask(q));
+});
+
+// ------------------------------------------------------------ side menu
+
+function setMenu(open) {
+  const d = $('#drawer');
+  d.classList.toggle('open', open);
+  d.inert = !open;
+  d.setAttribute('aria-hidden', String(!open));
+  $('#drawer-backdrop').hidden = !open;
+  $('#btn-menu').setAttribute('aria-expanded', String(open));
+  if (open) $('#btn-menu-close').focus();
+  else if (d.contains(document.activeElement)) $('#btn-menu').focus();
+}
+$('#btn-menu').addEventListener('click', () => setMenu(!$('#drawer').classList.contains('open')));
+$('#btn-menu-close').addEventListener('click', () => setMenu(false));
+$('#drawer-backdrop').addEventListener('click', () => setMenu(false));
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') setMenu(false); });
+
+// Remember which settings groups are open (in this browser)
+const GROUPS_KEY = 'pokeball-groups';
+let openGroups = {};
+try { openGroups = JSON.parse(localStorage.getItem(GROUPS_KEY)) || {}; } catch { /* defaults */ }
+for (const g of document.querySelectorAll('.group')) {
+  if (g.dataset.group in openGroups) g.open = !!openGroups[g.dataset.group];
+  g.addEventListener('toggle', () => {
+    openGroups[g.dataset.group] = g.open;
+    try { localStorage.setItem(GROUPS_KEY, JSON.stringify(openGroups)); } catch { /* not remembered */ }
+  });
+}
+
+// ------------------------------------------------------------ language
+
+function renderAll() {
+  applyStatic();
+  if (state.banner) $('#unsupported').innerHTML = t(state.banner.key, state.banner.vars);
+  $('#sum-lang').textContent = $('#lang').selectedOptions[0]?.textContent || '';
+  renderConn();
+  renderMotion();
+  renderTemp();
+  renderSaveBtn();
+  renderNowPlaying();
+  renderPokedex();
+  if (state.games.length && state.games.every(Boolean)) renderGames();
+  if (state.players.every(Boolean)) renderPlayers();
+  renderScores();
+  if (state.info) {
+    renderInfo();
+    renderTracks();
+    if (!flashing) checkFirmware();
+  }
+}
+
+$('#lang').value = getLang();
+$('#lang').addEventListener('change', (e) => {
+  setLang(e.target.value);
+  renderAll();
+  autoPrepare();   // speech for the new language, in the background
+});
+renderAll();
+
+// Debug hook: lets you test the UI without a ball from the browser console,
+// e.g. __pokeball.fake({t:'info', fw:'0.0.9', imu:false, vol:50, ...})
+window.__pokeball = {
+  fake: (m) => { document.body.classList.add('connected'); handleMessage(m); },
+  state,
+  get pokedex() { return pokedex; },
+  get flight() { return flight; },
+  ble,
+};

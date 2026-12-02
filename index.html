@@ -1,0 +1,223 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Pokeball Games</title>
+  <meta name="theme-color" content="#e3350d">
+  <link rel="stylesheet" href="css/style.css">
+  <!-- The Piper voice library imports "onnxruntime-web" by name; this tells the browser where it is -->
+  <script type="importmap">
+    { "imports": { "onnxruntime-web": "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.18.0/dist/esm/ort.min.js" } }
+  </script>
+</head>
+<body>
+  <header>
+    <div class="logo" aria-hidden="true"></div>
+    <div class="title">
+      <h1>Pokeball Games</h1>
+      <p id="status-line" data-i18n="status.notConnected">Not connected</p>
+    </div>
+    <div id="battery" class="battery" hidden>
+      <span class="bat-icon"><span class="bat-fill"></span><span class="bat-bolt">⚡</span></span>
+      <span class="bat-pct"></span>
+    </div>
+    <button id="btn-connect" class="primary" data-i18n="btn.connect">Connect</button>
+    <button id="btn-menu" class="icon-btn" data-i18n-title="menu.open" aria-controls="drawer" aria-expanded="false">⚙</button>
+  </header>
+
+  <div id="unsupported" class="banner" data-i18n-html="unsupported.generic" hidden>
+    This browser can't use Bluetooth.
+  </div>
+  <div id="toast" class="toast" hidden></div>
+
+  <main>
+    <section id="sec-play" class="card needs-conn">
+      <h2 data-i18n="play.title">Play</h2>
+      <div id="now-playing" class="now-playing" data-i18n="play.nothing">Nothing playing</div>
+      <p class="hint" data-i18n="play.voiceHint"></p>
+      <div class="row">
+        <button id="btn-press" class="big" data-i18n="play.press">Press the ball button</button>
+        <button id="btn-stop" class="danger" data-i18n="play.stop">Stop game</button>
+      </div>
+      <div id="games" class="games"></div>
+    </section>
+
+    <section id="sec-players" class="card needs-conn">
+      <h2 data-i18n="players.title">Players</h2>
+      <p class="hint" data-i18n="players.hint">Each player gets a colour (shown on the ball) and can record their name so the ball can say it.</p>
+      <div id="players-bar" class="players-bar" hidden>
+        <span id="players-count"></span>
+        <button id="btn-players-all" data-i18n="players.all">Everyone</button>
+        <button id="btn-players-none" data-i18n="players.none">Nobody</button>
+      </div>
+      <ul id="players" class="players"></ul>
+      <div class="row">
+        <button id="btn-add-player" data-i18n="players.add">+ Add player</button>
+        <button id="btn-save-players" class="primary" data-i18n="players.save">Save to ball</button>
+      </div>
+    </section>
+
+    <section id="sec-scores" class="card needs-conn" hidden>
+      <h2 data-i18n="scores.title">🏆 Leaderboard</h2>
+      <div id="score-games" class="score-tabs" role="group"></div>
+      <p id="scores-hint" class="hint"></p>
+      <div id="score-tabs" class="score-tabs" role="group"></div>
+      <ol id="scores" class="scores"></ol>
+      <p id="scores-empty" class="hint"></p>
+      <div class="row">
+        <button id="btn-scores-clear" data-i18n="scores.clear">Clear this list</button>
+      </div>
+    </section>
+
+    <section id="sec-music" class="card needs-conn">
+      <h2 data-i18n="music.title">Music</h2>
+      <p id="music-info" class="hint" data-i18n="music.hint">Songs on the ball's SD card.</p>
+      <div class="row music-controls">
+        <button id="btn-prev" data-i18n="music.prev" data-i18n-title="music.prevTitle">⏮ Prev</button>
+        <button id="btn-music-play" class="primary" data-i18n="music.play">▶ Play</button>
+        <button id="btn-next" data-i18n="music.next" data-i18n-title="music.nextTitle">Next ⏭</button>
+      </div>
+      <ul id="tracks" class="tracks"></ul>
+      <div class="row">
+        <label class="file-btn primary"><span data-i18n="music.upload">+ Upload MP3s…</span><input id="music-file" type="file" accept=".mp3,audio/mpeg" multiple></label>
+        <button id="btn-music-cancel" class="danger" data-i18n="music.cancel" hidden>Cancel upload</button>
+      </div>
+      <p id="music-upload-text" class="hint" hidden></p>
+      <progress id="music-progress" max="100" value="0" hidden></progress>
+    </section>
+
+    <section id="sec-pokedex" class="card needs-conn">
+      <h2 data-i18n="pokedex.title">Pokédex</h2>
+      <p id="pokedex-hint" class="hint" data-i18n="pokedex.hint">Hold the ball's button and ask about a Pokémon.</p>
+      <div class="row">
+        <button id="btn-pokedex-start" class="primary" data-i18n="pokedex.start">Start Pokédex</button>
+      </div>
+      <form id="pokedex-ask" class="row pokedex-ask">
+        <input id="pokedex-q" type="text" maxlength="120" autocomplete="off" data-i18n-placeholder="pokedex.askPlaceholder">
+        <button type="submit" data-i18n="pokedex.askBtn">Ask</button>
+      </form>
+      <p id="pokedex-status" class="hint"></p>
+      <div id="pokedex-log" class="pokedex-log"></div>
+    </section>
+  </main>
+
+  <!-- Side menu: settings that are not needed while playing -->
+  <div id="drawer-backdrop" class="backdrop" hidden></div>
+  <aside id="drawer" class="drawer" aria-hidden="true" inert>
+    <div class="drawer-head">
+      <h2 data-i18n="menu.title">Settings</h2>
+      <button id="btn-menu-close" class="icon-btn" data-i18n-title="menu.close">✕</button>
+    </div>
+
+    <details class="card group" data-group="sound" open>
+      <summary><span class="g-icon">🔊</span><span class="g-title" data-i18n="settings.sound">Sound &amp; lights</span><span id="sum-sound" class="g-val"></span></summary>
+      <div class="needs-conn">
+        <label class="slider"><span data-i18n="settings.volume">Volume</span>
+          <input id="volume" type="range" min="0" max="100" step="5">
+          <span id="volume-val"></span>
+        </label>
+        <label id="lights-row" class="check" hidden><span data-i18n="settings.lights">Lights</span>
+          <input id="lights" type="checkbox"></label>
+        <div class="row">
+          <button id="btn-test" data-i18n="settings.test">Test sound &amp; lights</button>
+        </div>
+      </div>
+    </details>
+
+    <details class="card group" data-group="power" open>
+      <summary><span class="g-icon">🔋</span><span class="g-title" data-i18n="settings.power">Battery &amp; sleep</span><span id="sum-power" class="g-val"></span></summary>
+      <div class="needs-conn">
+        <dl class="facts">
+          <dt data-i18n="settings.battery">Battery</dt><dd id="battery-line"></dd>
+          <dt class="sleep-row" data-i18n="settings.lastSleep" hidden>Last sleep</dt><dd class="sleep-row" id="sleep-line" hidden></dd>
+        </dl>
+        <div class="row">
+          <button id="btn-sleep" data-i18n="settings.sleep">😴 Go to sleep</button>
+        </div>
+        <p class="hint" data-i18n="settings.sleepHint"></p>
+      </div>
+    </details>
+
+    <details class="card group" data-group="motion">
+      <summary><span class="g-icon">🎯</span><span class="g-title" data-i18n="settings.motion">Motion sensor</span><span id="sum-motion" class="g-val"></span></summary>
+      <div class="needs-conn">
+        <dl class="facts">
+          <dt data-i18n="settings.calState">Calibration</dt><dd id="cal-line"></dd>
+          <dt data-i18n="settings.tempLabel">Temperature</dt><dd id="temp-line"></dd>
+        </dl>
+        <div class="row">
+          <button id="btn-calibrate" data-i18n="settings.calibrate">Calibrate</button>
+        </div>
+        <p class="hint" data-i18n="settings.tempHint"></p>
+      </div>
+    </details>
+
+    <details class="card group" data-group="voice">
+      <summary><span class="g-icon">🗣</span><span class="g-title" data-i18n="voice.title">Pokédex voice</span></summary>
+      <div>
+        <div class="voice-fx">
+          <div class="fx-lang" role="group">
+            <span data-i18n="voice.fxLang">Settings for</span>
+            <button type="button" class="fx-lang-btn" data-lang="nl">NL</button>
+            <button type="button" class="fx-lang-btn" data-lang="en">EN</button>
+          </div>
+          <label class="slider"><span data-i18n="voice.speed">Speed</span>
+            <input id="fx-speed" type="range" min="0.6" max="1.5" step="0.05"><span id="fx-speed-val"></span></label>
+          <label class="slider"><span data-i18n="voice.pitch">Pitch</span>
+            <input id="fx-pitch" type="range" min="0.9" max="1.3" step="0.02"><span id="fx-pitch-val"></span></label>
+          <label class="slider"><span data-i18n="voice.robot">Robot</span>
+            <input id="fx-robot" type="range" min="0" max="1" step="0.05"><span id="fx-robot-val"></span></label>
+          <label class="slider"><span data-i18n="voice.metallic">Metallic</span>
+            <input id="fx-metallic" type="range" min="0" max="1" step="0.05"><span id="fx-metallic-val"></span></label>
+        </div>
+        <div class="row">
+          <button id="btn-voice-test" class="needs-conn" data-i18n="voice.test">Test on the ball</button>
+          <button id="btn-voice-reset" data-i18n="voice.reset">Reset</button>
+        </div>
+        <p id="voice-status" class="hint"></p>
+        <p class="hint" data-i18n="voice.hint"></p>
+      </div>
+    </details>
+
+    <details class="card group" data-group="lang">
+      <summary><span class="g-icon">🌐</span><span class="g-title" data-i18n="lang.title">Language</span><span id="sum-lang" class="g-val"></span></summary>
+      <div>
+        <select id="lang" class="lang">
+          <option value="en">English</option>
+          <option value="nl">Nederlands</option>
+        </select>
+      </div>
+    </details>
+
+    <details class="card group" data-group="device">
+      <summary><span class="g-icon">⬆</span><span class="g-title" data-i18n="fw.group">Firmware &amp; hardware</span><span id="sum-device" class="g-val"></span></summary>
+      <div class="needs-conn">
+        <p id="fw-text" class="hint" data-i18n="fw.checking">Checking for updates…</p>
+        <div class="row">
+          <button id="btn-update" class="primary" data-i18n="fw.update" disabled>Update</button>
+          <label class="file-btn"><span data-i18n="fw.fromFile">Install from file…</span><input id="fw-file" type="file" accept=".bin"></label>
+        </div>
+        <progress id="fw-progress" max="100" value="0" hidden></progress>
+        <dl id="device-info" class="facts"></dl>
+      </div>
+    </details>
+  </aside>
+
+  <footer data-i18n="footer">Works over Bluetooth: keep this page open near the ball.</footer>
+
+  <template id="tpl-player">
+    <li class="player">
+      <input class="p-active" type="checkbox" data-i18n-title="player.active">
+      <input class="p-color" type="color" data-i18n-title="player.colour">
+      <input class="p-name" type="text" maxlength="20" data-i18n-placeholder="player.name">
+      <button class="p-rec" data-i18n="player.rec" data-i18n-title="player.recTitle">🎤 Hold to record</button>
+      <button class="p-play" data-i18n-title="player.playTitle">▶</button>
+      <span class="p-badge"></span>
+      <button class="p-del" data-i18n-title="player.remove">✕</button>
+    </li>
+  </template>
+
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>
