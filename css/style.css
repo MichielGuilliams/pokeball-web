@@ -236,6 +236,22 @@ button.big { font-size: 1.1rem; padding: 14px 20px; flex: 1; }
 .fl-levels button { padding: 8px 12px; }
 .fl-levels button.active { background: var(--red); border-color: var(--red-dark); color: #fff; }
 .fl-redo { font-size: .9rem; padding: 6px 12px; }
+.fl-panel.wide { width: min(360px, calc(100% - 24px)); max-height: calc(100% - 90px); overflow-y: auto; }
+.fl-name { display: grid; gap: 10px; margin-bottom: 12px; }
+.fl-name[hidden] { display: none; }
+.fl-name label { display: grid; gap: 6px; font-weight: 600; }
+.fl-name input { font: inherit; font-size: 1.2rem; text-align: center; padding: 10px; border-radius: 12px; border: 2px solid #cfe3f2; background: #fff; color: #111; }
+.fl-who { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; }
+.fl-who:empty { display: none; }
+.fl-who button { padding: 6px 10px; font-size: .9rem; }
+.fl-buttons { display: flex; justify-content: center; gap: 8px; }
+.fl-board { list-style: none; margin: 0 0 12px; padding: 0; display: grid; gap: 4px; text-align: left; }
+.fl-board[hidden] { display: none; }
+.fl-board li { display: grid; grid-template-columns: 2em minmax(0, 1fr) auto; gap: 8px; align-items: center; padding: 4px 8px; border-radius: 8px; background: #ffffff14; }
+.fl-board li.new { background: #ffd34d; color: #111; font-weight: 700; }
+.fl-board .r { text-align: center; }
+.fl-board .n { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fl-board .s { font-variant-numeric: tabular-nums; font-weight: 700; }
 
 .slider { display: flex; align-items: center; gap: 12px; font-weight: 600; }
 .slider input { flex: 1; min-width: 0; }

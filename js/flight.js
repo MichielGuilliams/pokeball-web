@@ -1,4 +1,5 @@
-// Sky Pilot: top-down flight shooter, steered with the ball.
+// Sky Pilot: top-down flight shooter, steered with the ball. Catch the wild
+// flying creatures and dragons with capture balls (original creatures).
 //   tilt the ball = fly, hold the button = shoot (keyboard: arrows + space)
 //
 // The ball sends {"t":"pad","u":[x,y,z],"b":0|1}: "up" as the sensor sees it.
@@ -11,7 +12,7 @@ const W = 360, H = 640;                 // game world; scaled to the screen
 const FULL_TILT = 22 * Math.PI / 180;   // this much tilt = full speed
 const DEAD_TILT = 2.5 * Math.PI / 180;
 const KEY_RIGHT = 'pokeball-flight-right', KEY_LEVEL = 'pokeball-flight-level', KEY_BEST = 'pokeball-flight-best';
-const KEY_MUTE = 'pokeball-flight-mute';
+const KEY_MUTE = 'pokeball-flight-mute', KEY_NAME = 'pokeball-flight-name';
 
 const LEVELS = {
   easy: { hearts: 5, speed: 0.75, rate: 0.75, shots: 0.35, hp: 0.75 },
@@ -132,9 +133,11 @@ class Sounds {
 
 export class FlightGame {
   // fx(name): sound on the ball. onExit(): the player wants to stop.
-  constructor({ fx, onExit }) {
+  // board (optional, firmware 0.7.16+): { list(level), save({level, score, wave, name}), names() }
+  constructor({ fx, onExit, board }) {
     this.fx = fx;
     this.onExit = onExit;
+    this.board = board || null;
     this.tilt = new Tilt();
     this.sounds = new Sounds();
     this.up = null;
@@ -172,6 +175,12 @@ export class FlightGame {
         <h2></h2>
         <p class="fl-text"></p>
         <p class="fl-sub"></p>
+        <form class="fl-name" hidden>
+          <label><span></span><input maxlength="16" autocomplete="off" enterkeyhint="done"></label>
+          <div class="fl-who"></div>
+          <div class="fl-buttons"><button type="submit" class="primary"></button><button type="button" class="fl-skip"></button></div>
+        </form>
+        <ol class="fl-board"></ol>
         <div class="fl-levels"></div>
         <button class="fl-redo"></button>
       </div>`;
@@ -187,6 +196,8 @@ export class FlightGame {
       this.redo = true;
       this.setScreen('center');
     });
+    q('.fl-name').addEventListener('submit', (e) => { e.preventDefault(); this._saveName(); });
+    q('.fl-skip').addEventListener('click', () => this.setScreen('over'));
     for (const id of Object.keys(LEVELS)) {
       const b = document.createElement('button');
       b.dataset.level = id;
@@ -195,6 +206,7 @@ export class FlightGame {
     }
     this._onKey = (e) => {
       const k = { ArrowLeft: 'l', a: 'l', ArrowRight: 'r', d: 'r', ArrowUp: 'u', w: 'u', ArrowDown: 'd', s: 'd', ' ': 'fire' }[e.key];
+      if (e.target.tagName === 'INPUT') return;        // typing a name
       if (e.key === 'Escape' && e.type === 'keydown') { this.onExit(); return; }
       if (!k) return;
       if (e.target.closest?.('button') && k === 'fire') return;      // the key presses that button
@@ -240,24 +252,92 @@ export class FlightGame {
     this.el.remove();
   }
 
-  // center | right | play | pause | over
+  // center | right | play | pause | name | over
   setScreen(s) {
     this.screen = s;
     this.screenAt = performance.now();
     this._labels();
+    if (s === 'name') {
+      const input = this.el.querySelector('.fl-name input');
+      input.value = store.get(KEY_NAME) || '';
+      setTimeout(() => { input.focus(); input.select(); }, 50);
+    }
   }
+
+  // Would this score make the top 10 of its level?
+  _qualifies() {
+    if (!this.board || this.score <= 0) return false;
+    const list = this.board.list(this.level);
+    return list.length < 10 || this.score > list[list.length - 1].score;
+  }
+
+  async _saveName() {
+    const input = this.el.querySelector('.fl-name input');
+    const name = input.value.trim().slice(0, 16);
+    if (!name) { input.focus(); return; }
+    if (this.saving) return;
+    store.set(KEY_NAME, name);
+    this.saving = true;
+    try {
+      this.savedRank = await this.board.save({ level: this.level, score: this.score, wave: this.wave, name });
+    } catch (e) {
+      console.warn('score:', e);
+      this.hint = t('fl.notSaved');
+    } finally {
+      this.saving = false;
+    }
+    this.setScreen('over');
+  }
+
+  // The top 10 of this level (the leaderboard comes from the ball)
+  _renderBoard() {
+    const ol = this.el.querySelector('.fl-board');
+    const show = !!this.board && (this.screen === 'over' || this.screen === 'center');
+    const list = show ? this.board.list(this.level) : [];
+    ol.hidden = !list.length;
+    ol.replaceChildren(...list.map((s) => {
+      const li = document.createElement('li');
+      li.classList.toggle('new', this.screen === 'over' && s.rank === this.savedRank);
+      for (const [cls, text] of [['r', ['🥇', '🥈', '🥉'][s.rank] || `${s.rank + 1}`], ['n', s.names || '?'], ['s', s.score.toLocaleString(getLang())]]) {
+        const span = document.createElement('span');
+        span.className = cls;
+        span.textContent = text;
+        li.appendChild(span);
+      }
+      return li;
+    }));
+  }
+
+  // The ball's leaderboard changed (or arrived)
+  scoresChanged() { if (this.screen === 'over' || this.screen === 'center') this._renderBoard(); }
 
   _labels() {
     const q = (x) => this.el.querySelector(x);
     const s = this.screen;
     this.panel.hidden = s === 'play';
-    q('h2').textContent = t(s === 'over' ? 'fl.over' : s === 'pause' ? 'fl.pause' : 'fl.title');
+    this.panel.classList.toggle('wide', s === 'over' || s === 'name' || s === 'center');
+    const form = q('.fl-name');
+    form.hidden = s !== 'name';
+    if (s === 'name') {
+      q('.fl-name label span').textContent = t('fl.yourName');
+      q('.fl-name button[type=submit]').textContent = t('fl.save');
+      q('.fl-skip').textContent = t('fl.skip');
+      q('.fl-who').replaceChildren(...(this.board?.names() || []).map((n) => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.textContent = n;
+        b.addEventListener('click', () => { q('.fl-name input').value = n; this._saveName(); });
+        return b;
+      }));
+    }
+    this._renderBoard();
+    q('h2').textContent = t(s === 'over' || s === 'name' ? 'fl.over' : s === 'pause' ? 'fl.pause' : 'fl.title');
     q('.fl-text').textContent = this.hint || t({
-      center: this.redo || !this.tilt.savedRight ? 'fl.center1' : 'fl.center', right: 'fl.right', pause: 'fl.resume', over: 'fl.again',
+      center: this.redo || !this.tilt.savedRight ? 'fl.center1' : 'fl.center', right: 'fl.right', pause: 'fl.resume', over: 'fl.again', name: 'fl.top10',
     }[s] || 'fl.center');
     const best = this._best();
-    q('.fl-sub').textContent = s === 'over'
-      ? t(this.newBest ? 'fl.newBest' : 'fl.score', { n: this.score, best: best, wave: this.wave })
+    q('.fl-sub').textContent = s === 'over' || s === 'name'
+      ? t(this.newBest ? 'fl.newBest' : 'fl.score', { n: this.score.toLocaleString(getLang()), best: best.toLocaleString(getLang()), wave: this.wave })
       : s === 'center' && best ? t('fl.best', { best }) : '';
     q('.fl-levels').hidden = s !== 'center' && s !== 'over';
     for (const b of this.el.querySelectorAll('.fl-levels button')) {
@@ -275,7 +355,11 @@ export class FlightGame {
   relabel() { this._labels(); }
 
   _bests() { try { return JSON.parse(store.get(KEY_BEST)) || {}; } catch { return {}; } }
-  _best() { return this._bests()[this.level] || 0; }
+  // The best score of this level: from the ball's leaderboard when there is one
+  _best() {
+    const top = this.board?.list(this.level)[0];
+    return this.board ? top?.score || 0 : this._bests()[this.level] || 0;
+  }
 
   // ---------------------------------------------------------- input
 
@@ -305,6 +389,10 @@ export class FlightGame {
         break;
       case 'pause':
         this.setScreen('play');
+        break;
+      case 'name':
+        // The ball's button saves the name that is filled in
+        if (performance.now() - this.screenAt > 1200 && this.el.querySelector('.fl-name input').value.trim()) this._saveName();
         break;
       case 'over':
         // Not by the last shots: a moment to see the score first
@@ -338,6 +426,7 @@ export class FlightGame {
     this.items = [];
     this.bits = [];
     this.texts = [];
+    this.catches = [];     // little balls closing where something was caught
     this.score = 0;
     this.wave = 0;
     this.toSpawn = [];
@@ -475,7 +564,8 @@ export class FlightGame {
     const speed = 150 * this.cfg.speed;
     const aim = Math.atan2(me.y - e.y, me.x - e.x);
     const angles = e.type === 'boss' ? [-0.5, -0.25, 0, 0.25, 0.5] : [0];
-    for (const a of angles) this.enemyShots.push({ x: e.x, y: e.y + e.r * 0.6, vx: Math.cos(aim + a) * speed, vy: Math.sin(aim + a) * speed });
+    const fire = e.type !== 'jet';      // dragons breathe fire, the falcon makes gusts
+    for (const a of angles) this.enemyShots.push({ x: e.x, y: e.y + e.r * 0.6, vx: Math.cos(aim + a) * speed, vy: Math.sin(aim + a) * speed, fire });
     this.sounds.enemyShot();
   }
 
@@ -487,7 +577,9 @@ export class FlightGame {
     const pts = ENEMIES[e.type].points;
     this.score += pts;
     this._say(`+${pts}`, e.x, e.y, 15, 0.8);
-    this._explode(e.x, e.y, e.type === 'boss' ? 70 : 16, e.r);
+    this._sparkle(e.x, e.y, e.type === 'boss' ? 60 : 14, e.r);
+    this.catches.push({ x: e.x, y: e.y, left: 0.6 });
+    if (e.type === 'boss' || Math.random() < 0.15) this._say(t('fl.caught'), e.x, e.y - e.r - 12, 17, 0.9);
     if (e.type === 'boss') {
       this.sounds.boom();
       this.fx('boom');
@@ -522,10 +614,11 @@ export class FlightGame {
     if (me.hearts > 0) { this.fx('hit'); return; }
     this._explode(me.x, me.y, 50, 30);
     const bests = this._bests();
-    this.newBest = this.score > (bests[this.level] || 0);
+    this.newBest = this.score > this._best();
     if (this.newBest) { bests[this.level] = this.score; store.set(KEY_BEST, JSON.stringify(bests)); }
     this.fx(this.newBest ? 'record' : 'over');
-    this.setScreen('over');
+    this.savedRank = null;
+    this.setScreen(this._qualifies() ? 'name' : 'over');
   }
 
   _take(i) {
@@ -541,6 +634,13 @@ export class FlightGame {
   }
 
   _say(text, x, y, size, secs) { this.texts.push({ text, x, y, size, left: secs, secs }); }
+
+  _sparkle(x, y, n, r) {
+    for (let i = 0; i < n; i++) {
+      const a = rnd(0, 6.28), v = rnd(30, 70 + r * 3), life = rnd(0.3, 0.8);
+      this.bits.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, left: life, life, size: rnd(1.5, 3.5), color: ['#ffffff', '#fff3a0', '#ffd34d', '#ffe9f0'][i % 4] });
+    }
+  }
 
   _explode(x, y, n, r) {
     for (let i = 0; i < n; i++) {
@@ -580,6 +680,8 @@ export class FlightGame {
     for (const b of this.bits) { b.x += b.vx * dt; b.y += b.vy * dt; b.left -= dt; }
     for (const x of this.texts) { x.left -= dt; x.y -= 18 * dt; }
     this.bits = this.bits.filter((b) => b.left > 0);
+    for (const c of this.catches) { c.left -= dt; c.y += 20 * dt; }
+    this.catches = this.catches.filter((c) => c.left > 0);
     this.texts = this.texts.filter((x) => x.left > 0);
     this.shake = Math.max(0, this.shake - dt);
   }
@@ -608,17 +710,28 @@ export class FlightGame {
     for (const i of this.sky.islands) this._drawIsland(i);
     for (const i of this.items) this._drawItem(i);
     for (const e of this.enemies) this._drawEnemy(e);
-    g.fillStyle = '#fff7b0';
-    for (const b of this.shots) { g.fillRect(b.x - 2, b.y - 8, 4, 14); }
+    for (const b of this.shots) this._ball(b.x, b.y, 4.5);
     for (const b of this.enemyShots) {
-      g.fillStyle = '#ffffff'; this._circle(b.x, b.y, 6);
-      g.fillStyle = '#e0312a'; this._circle(b.x, b.y, 4);
+      if (b.fire) {
+        g.fillStyle = '#ffcf4d'; this._circle(b.x, b.y, 7);
+        g.fillStyle = '#ff6a1f'; this._circle(b.x, b.y, 5);
+        g.fillStyle = '#fff3c4'; this._circle(b.x - 1.5, b.y - 1.5, 2);
+      } else {
+        g.strokeStyle = '#ffffffcc';
+        g.lineWidth = 2.5;
+        g.beginPath(); g.arc(b.x, b.y, 6, 0.2, Math.PI - 0.2); g.stroke();
+        g.beginPath(); g.arc(b.x, b.y - 4, 4, 0.3, Math.PI - 0.3); g.stroke();
+      }
     }
     if (this.screen !== 'over') this._drawMe();
     for (const b of this.bits) {
       g.globalAlpha = b.left / b.life;
       g.fillStyle = b.color;
       this._circle(b.x, b.y, b.size);
+    }
+    for (const c of this.catches) {
+      g.globalAlpha = Math.min(1, c.left * 3);
+      this._ball(c.x, c.y, 7 + (0.6 - c.left) * 6);
     }
     g.globalAlpha = 1;
     for (const c of this.sky.clouds) this._drawCloud(c);
@@ -722,10 +835,11 @@ export class FlightGame {
     g.rotate(bank * 0.18);
     this._poly('#ffb02e', [-3, 18, 3, 18, 0, 24 + Math.random() * 7]);          // flame
     this._poly('#d8dee6', [-26, 6, -4, -8, 4, -8, 26, 6, 26, 10, 0, 6, -26, 10]);   // wings
-    this._poly('#2f6fd0', [-26, 6, -18, 1, -18, 8, -26, 10]);
-    this._poly('#2f6fd0', [26, 6, 18, 1, 18, 8, 26, 10]);
+    this._poly('#e3350d', [-26, 6, -18, 1, -18, 8, -26, 10]);
+    this._poly('#e3350d', [26, 6, 18, 1, 18, 8, 26, 10]);
     this._poly('#c3cbd6', [-11, 18, 0, 11, 11, 18, 11, 21, -11, 21]);           // tail
     this._poly('#f7f9fb', [0, -24, 5, -10, 5, 18, -5, 18, -5, -10]);            // body
+    this._poly('#e3350d', [0, -24, 5, -10, -5, -10]);                           // red nose
     this._poly('#1f3f66', [0, -14, 3.2, -6, 0, 1, -3.2, -6]);                   // cockpit
     g.restore();
     if (me.shield > 0 && (me.shield > 2 || Math.floor(me.shield * 8) % 2)) {
@@ -737,58 +851,109 @@ export class FlightGame {
     }
   }
 
+  // Eyes looking down at the plane
+  _eyes(dx, y, r, angry) {
+    const g = this.g;
+    for (const x of [-dx, dx]) {
+      g.fillStyle = '#fff'; this._circle(x, y, r);
+      g.fillStyle = '#1b1b24'; this._circle(x, y + r * 0.3, r * 0.55);
+      g.fillStyle = '#fff'; this._circle(x - r * 0.2, y + r * 0.05, r * 0.2);
+    }
+    if (!angry) return;
+    g.strokeStyle = '#1b1b24';
+    g.lineWidth = r * 0.45;
+    g.beginPath();
+    g.moveTo(-dx - r, y - r * 1.1); g.lineTo(-dx + r * 0.6, y - r * 0.5);
+    g.moveTo(dx + r, y - r * 1.1); g.lineTo(dx - r * 0.6, y - r * 0.5);
+    g.stroke();
+  }
+
+  // A wing from (0,0) out to one side; flap 0..1
+  _wing(side, span, flap, color, tip) {
+    const g = this.g, f = 0.55 + 0.45 * Math.sin(flap);
+    this._poly(color, [0, -4, side * span * 0.55, -span * 0.45 * f, side * span, -span * 0.25 * f + 2, side * span * 0.8, 6, side * span * 0.35, 8]);
+    if (tip) this._poly(tip, [side * span, -span * 0.25 * f + 2, side * span * 0.8, 6, side * span * 0.88, -span * 0.12 * f + 3]);
+    g.fillStyle = color;
+  }
+
+  // Original creatures: flying and dragon types (not existing characters)
   _drawEnemy(e) {
     const g = this.g;
     g.save();
     g.translate(e.x, e.y);
     const c = (normal) => (e.hit > 0 ? '#ffffff' : normal);
+    const flap = e.age * (e.type === 'boss' ? 4 : 10) + e.phase;
     if (e.type === 'balloon') {
-      g.fillStyle = c(`hsl(${e.hue} 75% 58%)`);
-      this._circle(0, 0, e.r);
-      g.fillStyle = '#ffffff55';
-      this._circle(-5, -6, 5);
-      g.strokeStyle = '#00000044';
-      g.lineWidth = 1.5;
-      g.beginPath(); g.ellipse(0, 0, e.r * 0.45, e.r, 0, 0, 6.2832); g.stroke();
-      this._poly('#7a4a22', [-5, e.r + 3, 5, e.r + 3, 4, e.r + 10, -4, e.r + 10]);
+      // Puffling: a round fluffy bird that drifts along
+      this._wing(-1, 18, flap, c('#9fd3ff'), '#ffffff');
+      this._wing(1, 18, flap, c('#9fd3ff'), '#ffffff');
+      g.fillStyle = c('#6db8f2'); this._circle(0, 0, e.r);
+      g.fillStyle = c('#eaf6ff'); this._circle(0, 5, e.r * 0.62);
+      this._poly(c('#6db8f2'), [-4, -e.r + 2, 0, -e.r - 9, 4, -e.r + 2]);          // tuft
+      this._eyes(6, -3, 4, false);
+      this._poly('#ffb02e', [-3.5, 4, 3.5, 4, 0, 10]);                                // beak
     } else if (e.type === 'drone') {
-      const spin = e.age * 18;
-      g.fillStyle = '#33404d';
-      for (const [x, y] of [[-12, -9], [12, -9], [-12, 9], [12, 9]]) {
-        g.fillRect(Math.min(0, x), y - 1, Math.abs(x), 2);
-        g.save(); g.translate(x, y); g.rotate(spin); g.fillRect(-8, -1.2, 16, 2.4); g.restore();
-      }
-      g.fillStyle = c('#5b3fa6');
-      this._circle(0, 0, 8);
-      g.fillStyle = '#ff5a5a';
-      this._circle(0, 4, 2.5);
+      // Zubbat-free bat: big ears, leathery wings, zigzags
+      g.fillStyle = c('#7a4fc2');
+      this._poly(c('#5b3a96'), [-20, -6, -10, -2, -14, 10, -8, 4, -6, 9, 0, 2, 6, 9, 8, 4, 14, 10, 10, -2, 20, -6, 8, -8, 0, -4, -8, -8]);
+      g.save(); g.scale(1, 0.75 + 0.25 * Math.sin(flap)); this._poly(c('#5b3a96'), [-24, -10, -8, -4, -22, 6]); this._poly(c('#5b3a96'), [24, -10, 8, -4, 22, 6]); g.restore();
+      g.fillStyle = c('#8d63d6'); this._circle(0, 0, e.r * 0.72);
+      this._poly(c('#8d63d6'), [-8, -6, -6, -18, -2, -7]);
+      this._poly(c('#8d63d6'), [8, -6, 6, -18, 2, -7]);
+      this._eyes(4, -1, 3, true);
+      this._poly('#ffffff', [-3, 5, -1.5, 9, 0, 5, 1.5, 9, 3, 5]);                      // fangs
     } else if (e.type === 'jet') {
+      // Swoopling: a falcon diving at the plane
       g.rotate(-e.vx * 0.003);
-      this._poly(c('#8a1f2d'), [0, 22, 6, 4, 22, -8, 22, -12, 5, -10, 4, -18, -4, -18, -5, -10, -22, -12, -22, -8, -6, 4]);
-      this._poly('#2b0d12', [0, 12, 2.6, 4, 0, -2, -2.6, 4]);
+      this._wing(-1, 22, flap * 0.6, c('#b8632b'), '#5a2e12');
+      this._wing(1, 22, flap * 0.6, c('#b8632b'), '#5a2e12');
+      this._poly(c('#8a4a20'), [0, -16, 9, -2, 6, 14, 0, 20, -6, 14, -9, -2]);
+      this._poly(c('#f1d3a8'), [0, -6, 5, 2, 3, 12, 0, 15, -3, 12, -5, 2]);
+      this._poly(c('#5a2e12'), [-5, -16, 0, -22, 5, -16, 0, -12]);                    // crest
+      this._eyes(4, -8, 2.8, true);
+      this._poly('#ffcf4d', [-2.5, -2, 2.5, -2, 0, 4]);
     } else if (e.type === 'bomber') {
-      this._poly(c('#4d5a3a'), [0, 26, 8, 12, 34, 2, 34, -8, 8, -6, 7, -22, 14, -28, -14, -28, -7, -22, -8, -6, -34, -8, -34, 2, -8, 12]);
-      g.fillStyle = '#2c3421';
-      for (const x of [-22, -13, 13, 22]) g.fillRect(x - 2.5, -1, 5, 9);
-      this._poly('#a8d0e6', [0, 20, 4, 13, -4, 13]);
+      // Drakelet: a young dragon breathing fireballs
+      this._wing(-1, 30, flap * 0.5, c('#2f9e73'), '#1d6b4c');
+      this._wing(1, 30, flap * 0.5, c('#2f9e73'), '#1d6b4c');
+      this._poly(c('#3fb889'), [0, -26, 6, -12, 0, -16, -6, -12]);                     // tail (up: it flies down)
+      g.fillStyle = c('#3fb889'); g.beginPath(); g.ellipse(0, -2, 15, 19, 0, 0, 6.2832); g.fill();
+      g.fillStyle = c('#f2e6a6'); g.beginPath(); g.ellipse(0, 2, 8, 13, 0, 0, 6.2832); g.fill();
+      g.fillStyle = c('#3fb889'); this._circle(0, 14, 11);                             // head
+      this._poly('#f2e6a6', [-8, 8, -11, 0, -5, 6]);
+      this._poly('#f2e6a6', [8, 8, 11, 0, 5, 6]);                                      // horns
+      this._eyes(4.5, 13, 3, true);
+      g.fillStyle = '#1d6b4c'; this._circle(-2.5, 21, 1.2); this._circle(2.5, 21, 1.2);
     } else {
-      // boss: a big airship
-      g.fillStyle = c('#5a6472');
-      g.beginPath(); g.ellipse(0, 0, 60, 34, 0, 0, 6.2832); g.fill();
-      g.fillStyle = c('#788494');
-      g.beginPath(); g.ellipse(0, -6, 50, 22, 0, 0, 6.2832); g.fill();
-      this._poly(c('#b23b2e'), [-60, 0, -78, -16, -74, 12]);
-      this._poly(c('#b23b2e'), [60, 0, 78, -16, 74, 12]);
-      g.fillStyle = '#23282f';
-      for (const x of [-34, 0, 34]) this._circle(x, 20, 8);
-      g.fillStyle = '#ffcf4d';
-      for (const x of [-34, 0, 34]) this._circle(x, 20, 3.5);
+      // Skyrex: the big dragon (boss)
+      this._wing(-1, 75, flap * 0.5, c('#d4532b'), '#8f2f14');
+      this._wing(1, 75, flap * 0.5, c('#d4532b'), '#8f2f14');
+      this._poly(c('#e8683a'), [0, -70, 12, -40, 0, -48, -12, -40]);
+      g.fillStyle = c('#e8683a'); g.beginPath(); g.ellipse(0, -8, 34, 42, 0, 0, 6.2832); g.fill();
+      g.fillStyle = c('#ffd98a'); g.beginPath(); g.ellipse(0, 0, 18, 30, 0, 0, 6.2832); g.fill();
+      for (const y of [-12, -2, 8, 18]) { g.fillStyle = '#e9b765'; g.fillRect(-14, y, 28, 2); }
+      g.fillStyle = c('#e8683a'); this._circle(0, 34, 22);
+      this._poly('#fff2c8', [-14, 24, -24, 6, -9, 18]);
+      this._poly('#fff2c8', [14, 24, 24, 6, 9, 18]);
+      this._eyes(8, 32, 5, true);
+      g.fillStyle = '#8f2f14'; this._circle(-5, 48, 2); this._circle(5, 48, 2);
+      if (e.shotIn < 0.4) { g.fillStyle = '#ffb02e'; this._circle(0, 56, 6 + Math.random() * 3); }   // about to breathe fire
     }
     g.restore();
     if (e.type === 'bomber' && e.hp < e.max) {
       g.fillStyle = '#0b2a42aa'; g.fillRect(e.x - 20, e.y - 38, 40, 4);
       g.fillStyle = '#ff5a3c'; g.fillRect(e.x - 20, e.y - 38, 40 * (e.hp / e.max), 4);
     }
+  }
+
+  // Red and white capture ball
+  _ball(x, y, r) {
+    const g = this.g;
+    g.fillStyle = '#ffffff'; this._circle(x, y, r);
+    g.fillStyle = '#e3350d';
+    g.beginPath(); g.arc(x, y, r, Math.PI, 0); g.fill();
+    g.fillStyle = '#1d1d1f'; g.fillRect(x - r, y - 0.8, r * 2, 1.6);
+    g.fillStyle = '#ffffff'; this._circle(x, y, r * 0.32);
   }
 
   _drawItem(i) {

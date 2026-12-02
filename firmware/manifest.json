@@ -1,6 +1,6 @@
 {
-    "version":  "0.7.15",
+    "version":  "0.7.16",
     "file":  "pokeball.bin",
-    "notes":  "Sky Pilot; correct temperature for your sensor",
-    "date":  "2026-11-30"
+    "notes":  "Sky Pilot: catch flying creatures and dragons, leaderboard with names",
+    "date":  "2026-12-02"
 }

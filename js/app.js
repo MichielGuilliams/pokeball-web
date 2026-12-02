@@ -185,7 +185,7 @@ function handleMessage(m) {
       break;
     case 'score':
       state.scores[m.i] = m;
-      if (!state.scores.includes(undefined)) renderScores();
+      if (!state.scores.includes(undefined)) { renderScores(); flight?.scoresChanged(); }
       break;
     case 'result':
       showResult(m);
@@ -442,6 +442,15 @@ function syncFlight() {
         lastFx = performance.now();
         ble.command({ cmd: 'fx', name }).catch((e) => console.warn('fx:', e));
       },
+      board: hasFlightScores() ? {
+        list: (level) => state.scores.filter((s) => s?.game === 'flight' && s.level === level).sort((a, b) => a.rank - b.rank),
+        names: () => state.players.filter((p) => p?.active && p.name).map((p) => p.name),
+        save: async (r) => {
+          const res = ble._waitFor((m) => (m.t === 'result' && m.game === 'flight' ? true : undefined), 8000);
+          await ble.command({ cmd: 'add_score', game: 'flight', ...r });
+          return (await res).rank;
+        },
+      } : null,
       onExit: () => {
         closeFlight();
         if (ble.connected) safe(() => ble.command({ cmd: 'stop_game' }));
@@ -457,11 +466,12 @@ function closeFlight() {
 // ------------------------------------------------------------ leaderboard
 
 const tabLabel = (n) => (n === 0 ? t('scores.noNames') : n === 1 ? t('scores.onePlayer') : t('scores.players', { n }));
-const scoreGameName = (id) => gameName(state.games.find((g) => g?.id === id) || { id, name: id === 'shake_it' ? 'Shake It!' : 'Pass To...' });
+const scoreGameName = (id) => gameName(state.games.find((g) => g?.id === id) || { id, name: { shake_it: 'Shake It!', flight: 'Sky Pilot' }[id] || 'Pass To...' });
+const hasFlightScores = () => !!state.info && cmpVersion(state.info.fw, '0.7.16') >= 0;
 const hasShakeScores = () => !!state.info && cmpVersion(state.info.fw, '0.7.12') >= 0;
 // Shake It!: tenths of a second
 const fmtScore = (game, score) => (game === 'shake_it'
-  ? `${(score / 10).toLocaleString(getLang(), { minimumFractionDigits: 1, maximumFractionDigits: 1 })} s` : String(score));
+  ? `${(score / 10).toLocaleString(getLang(), { minimumFractionDigits: 1, maximumFractionDigits: 1 })} s` : score.toLocaleString(getLang()));
 
 function scoreButtons(box, items, active, label, pick) {
   $(box).replaceChildren(...items.map((x) => {
@@ -481,16 +491,22 @@ function renderScores() {
     if (!hasShakeScores()) state.scoreGame = 'pass_to';
   }
   const game = state.scoreGame;
-  scoreButtons('#score-games', ['pass_to', 'shake_it'], game, scoreGameName, (g) => { state.scoreGame = g; });
-  $('#scores-hint').textContent = t(game === 'shake_it' ? 'scores.hintShake' : 'scores.hint');
+  scoreButtons('#score-games', ['pass_to', 'shake_it', ...(hasFlightScores() ? ['flight'] : [])], game, scoreGameName, (g) => { state.scoreGame = g; });
+  $('#scores-hint').textContent = t({ shake_it: 'scores.hintShake', flight: 'scores.hintFlight' }[game] || 'scores.hint');
 
   let rows = state.scores.filter((s) => s && (s.game || 'pass_to') === game);
   const isNew = (s) => {
     const r = state.lastResult;
-    return !!r && (r.game || 'pass_to') === game && r.rank === s.rank && (game === 'shake_it' || r.players === s.players);
+    return !!r && (r.game || 'pass_to') === game && r.rank === s.rank && (game === 'shake_it' || r.players === s.players || (game === 'flight' && r.level === s.level));
   };
-  // Pass To...: a list per number of players
-  $('#score-tabs').hidden = game !== 'pass_to';
+  // Pass To...: a list per number of players. Sky Pilot: per level
+  $('#score-tabs').hidden = game === 'shake_it';
+  if (game === 'flight') {
+    const levels = ['easy', 'normal', 'hard'];
+    const tab = levels.includes(state.flightTab) ? state.flightTab : 'easy';
+    scoreButtons('#score-tabs', levels, tab, (l) => t('fl.' + l), (l) => { state.flightTab = l; });
+    rows = rows.filter((s) => s.level === tab);
+  }
   if (game === 'pass_to') {
     const playing = state.players.filter((p) => p?.active).length;
     const counts = [...new Set([...rows.map((s) => s.players), playing])].sort((a, b) => a - b);
@@ -513,17 +529,22 @@ function renderScores() {
     };
     cell('s-rank', ['🥇', '🥈', '🥉'][s.rank] || `${s.rank + 1}`);
     cell('s-score', fmtScore(game, s.score));
-    cell('s-names', s.names || (game === 'shake_it' ? t('scores.noNames') : ''));
+    cell('s-names', game === 'flight' ? `${s.names || '?'} · ${t('fl.wave', { n: s.wave })}` : s.names || (game === 'shake_it' ? t('scores.noNames') : ''));
     cell('s-date', s.time ? new Date(s.time * 1000).toLocaleDateString(getLang(), { day: 'numeric', month: 'short', year: 'numeric' }) : '');
     return li;
   }));
-  $('#scores-empty').textContent = rows.length ? '' : t(game === 'shake_it' ? 'scores.emptyShake' : 'scores.empty');
+  $('#scores-empty').textContent = rows.length ? '' : t({ shake_it: 'scores.emptyShake', flight: 'scores.emptyFlight' }[game] || 'scores.empty');
   $('#btn-scores-clear').hidden = !rows.length;
 }
 
 function showResult(m) {
   state.lastResult = m;
   state.scoreGame = m.game || 'pass_to';
+  if (m.game === 'flight') {      // the game shows it itself
+    state.flightTab = m.level;
+    renderScores();
+    return;
+  }
   if (state.scoreGame === 'pass_to') state.scoreTab = m.players;
   renderScores();
   if (state.scoreGame === 'shake_it') {
@@ -537,7 +558,15 @@ function showResult(m) {
 }
 
 $('#btn-scores-clear').addEventListener('click', () => safe(async () => {
-  const shake = state.scoreGame === 'shake_it';
+  const game = state.scoreGame;
+  if (game === 'flight') {
+    const level = ['easy', 'normal', 'hard'].includes(state.flightTab) ? state.flightTab : 'easy';
+    if (!confirm(t('scores.clearConfirm', { list: `${scoreGameName('flight')}: ${t('fl.' + level)}` }))) return;
+    state.lastResult = null;
+    await ble.command({ cmd: 'clear_scores', game, level });
+    return;
+  }
+  const shake = game === 'shake_it';
   const list = shake ? scoreGameName('shake_it') : tabLabel(state.shownScoreTab);
   const players = state.shownScoreTab;
   if (!confirm(t('scores.clearConfirm', { list }))) return;
