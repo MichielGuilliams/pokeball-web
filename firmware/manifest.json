@@ -1,6 +1,6 @@
 {
-    "version":  "0.7.20",
+    "version":  "0.7.21",
     "file":  "pokeball.bin",
-    "notes":  "Upload status shows the Bluetooth connection interval",
+    "notes":  "Music player: pause and resume",
     "date":  "2026-12-02"
 }

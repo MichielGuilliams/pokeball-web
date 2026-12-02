@@ -82,11 +82,14 @@
     </section>
 
     <section id="sec-music" class="card needs-conn" data-view="games">
-      <h2 data-i18n="music.title">Music</h2>
+      <div class="sec-head">
+        <h2 data-i18n="music.title">Music</h2>
+        <button id="btn-music-exit" class="danger" data-i18n="music.exit">✕ Close music player</button>
+      </div>
       <p id="music-info" class="hint" data-i18n="music.hint">Songs on the ball's SD card.</p>
       <div class="row music-controls">
         <button id="btn-prev" data-i18n="music.prev" data-i18n-title="music.prevTitle">⏮ Prev</button>
-        <button id="btn-music-play" class="primary" data-i18n="music.play">▶ Play</button>
+        <button id="btn-music-play" class="primary" data-i18n="music.pause">⏸ Pause</button>
         <button id="btn-next" data-i18n="music.next" data-i18n-title="music.nextTitle">Next ⏭</button>
       </div>
       <ul id="tracks" class="tracks"></ul>

@@ -124,6 +124,7 @@ function handleMessage(m) {
       if (!state.info && m.mic) setTimeout(() => autoPrepare(), 0);   // voice commands + Pokédex ready sooner
       state.info = m;
       state.current = m.game;
+      state.paused = !!m.paused;
       renderInfo();
       renderGames();
       checkFirmware();
@@ -162,6 +163,8 @@ function handleMessage(m) {
       if (m.msg === 'started' && m.game === 'pokedex') autoPrepare();   // also when started on the ball
       if (m.msg === 'track') { state.current = 'music'; state.playingTrack = m.i; }
       if (state.current !== 'music') state.playingTrack = null;
+      if (m.msg === 'paused' || m.msg === 'resumed') state.paused = m.msg === 'paused';
+      else if (m.msg === 'track' || m.msg === 'started' || m.msg === 'stopped') state.paused = false;
       state.lastGameMsg = m;
       renderNowPlaying();
       renderGames();
@@ -964,7 +967,8 @@ function renderTracks() {
   const list = $('#tracks');
   const info = $('#music-info');
   const playing = state.current === 'music';
-  $('#btn-music-play').textContent = t(playing ? 'music.stop' : 'music.play');
+  // Pause/resume needs firmware 0.7.21; older: the button plays/stops
+  $('#btn-music-play').textContent = t(!playing ? 'music.play' : !canPause() ? 'music.stop' : state.paused ? 'music.resume' : 'music.pause');
   $('#btn-prev').disabled = $('#btn-next').disabled = !playing;
   const canUpload = state.sd && !state.uploading;
   $('#music-file').disabled = !canUpload;
@@ -1018,8 +1022,13 @@ function renderTracks() {
   }
 }
 
+const canPause = () => !!state.info && cmpVersion(state.info.fw, '0.7.21') >= 0;
 $('#btn-music-play').addEventListener('click', () => safe(() =>
-  ble.command(state.current === 'music' ? { cmd: 'stop_game' } : { cmd: 'start_game', game: 'music' })));
+  ble.command(state.current !== 'music' ? { cmd: 'start_game', game: 'music' }
+    : canPause() ? { cmd: 'music', action: state.paused ? 'resume' : 'pause' }
+    : { cmd: 'stop_game' })));
+// Leaves the music player (stops the music); the section then hides
+$('#btn-music-exit').addEventListener('click', () => safe(() => ble.command({ cmd: 'stop_game' })));
 $('#btn-prev').addEventListener('click', () => safe(() => ble.command({ cmd: 'music', action: 'prev' })));
 $('#btn-next').addEventListener('click', () => safe(() => ble.command({ cmd: 'music', action: 'next' })));
 
