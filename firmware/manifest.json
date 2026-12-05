@@ -1,6 +1,6 @@
 {
-    "version":  "0.7.24",
+    "version":  "0.7.26",
     "file":  "pokeball.bin",
-    "notes":  "Longer battery life while awake (CPU slows down and dozes when quiet); LED ring removed, Pass To ticks every second",
+    "notes":  "Music player has its own colour (pink); sleep fix",
     "date":  "2026-12-05"
 }

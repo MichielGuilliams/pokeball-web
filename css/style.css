@@ -74,6 +74,7 @@ main > section[hidden] { display: none; }
 
 /* ⚙ menu button; red dot when a firmware update is available */
 .icon-btn { flex: none; font-size: 1.3rem; line-height: 1; padding: 8px 11px; position: relative; }
+body:not(.connected) #btn-sleep { display: none; }   /* only useful while connected */
 #btn-menu.has-update::after {
   content: ""; position: absolute; top: 4px; right: 4px; width: 10px; height: 10px;
   border-radius: 50%; background: var(--red); border: 2px solid var(--card);

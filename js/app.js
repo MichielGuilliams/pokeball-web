@@ -1,10 +1,10 @@
-import { PokeballBLE } from './pokeball-ble.js?v=3f4cf2e3';
-import { VoiceRecorder, playPcm } from './recorder.js?v=3f4cf2e3';
-import { t, tErr, gameName, gameDesc, getLang, setLang, applyStatic } from './i18n.js?v=3f4cf2e3';
-import { Pokedex } from './pokedex.js?v=3f4cf2e3';
-import { matchGame } from './voice-games.js?v=3f4cf2e3';
-import { setVoiceFx, VOICE_FX_DEFAULTS } from './pokedex-speech.js?v=3f4cf2e3';
-import { FlightGame } from './flight.js?v=3f4cf2e3';
+import { PokeballBLE } from './pokeball-ble.js?v=78a37e0a';
+import { VoiceRecorder, playPcm } from './recorder.js?v=78a37e0a';
+import { t, tErr, gameName, gameDesc, getLang, setLang, applyStatic } from './i18n.js?v=78a37e0a';
+import { Pokedex } from './pokedex.js?v=78a37e0a';
+import { matchGame } from './voice-games.js?v=78a37e0a';
+import { setVoiceFx, VOICE_FX_DEFAULTS } from './pokedex-speech.js?v=78a37e0a';
+import { FlightGame } from './flight.js?v=78a37e0a';
 
 const $ = (s) => document.querySelector(s);
 const ble = new PokeballBLE();
