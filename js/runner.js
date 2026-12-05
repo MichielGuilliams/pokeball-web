@@ -8,13 +8,14 @@
 // The ball sends {"t":"hop","j":jumps,"b":presses}: counters, so a lost
 // notification only delays an action. It also comes 4 times a second as a
 // sign of life.
-import { t, getLang } from './i18n.js?v=48c0adee';
+import { t, getLang } from './i18n.js?v=ec0b22bd';
 
 const W = 640, H = 360;               // game world; scaled to the screen
 const GROUND = 300;                    // y of the path
 const GRAVITY = 1500, JUMP_V = 600;    // ~0.8 s in the air, ~120 px high
 const ME_X = 120;
 const MAX_BALLS = 9;
+const MAX_HEARTS = 5;                  // hearts picked up: up to this many
 const KEY_LEVEL = 'pokeball-runner-level', KEY_BEST = 'pokeball-runner-best';
 const KEY_MUTE = 'pokeball-flight-mute', KEY_NAME = 'pokeball-flight-name';   // shared with Sky Pilot
 
@@ -413,7 +414,10 @@ export class RunnerGame {
       gap += 0.25;
     }
     // A capture ball in the air, now and then
-    if (Math.random() < 0.3) this.items.push({ x: W + 40 + this.speed * gap * 0.5, y: GROUND - rnd(90, 125), age: 0 });
+    // ...or a heart (an extra life) when one was lost
+    const x = W + 40 + this.speed * gap * 0.5, y = GROUND - rnd(90, 125);
+    if (this.me.hearts < MAX_HEARTS && Math.random() < 0.12) this.items.push({ x, y, age: 0, heart: true });
+    else if (Math.random() < 0.3) this.items.push({ x, y, age: 0 });
     this.nextIn = gap;
   }
 
@@ -460,10 +464,16 @@ export class RunnerGame {
       i.age += dt;
       if (!i.taken && Math.abs(i.x - ME_X) < 20 && Math.abs(i.y - (me.y - 22)) < 30) {
         i.taken = true;
-        me.balls = Math.min(MAX_BALLS, me.balls + 1);
         this.score += 25;
         this.sounds.item();
-        this._say('+1', i.x, i.y - 16, 16, 0.8);
+        if (i.heart) {
+          me.hearts = Math.min(MAX_HEARTS, me.hearts + 1);
+          this.fx('power');
+          this._say('+❤', i.x, i.y - 16, 16, 0.8);
+        } else {
+          me.balls = Math.min(MAX_BALLS, me.balls + 1);
+          this._say('+1', i.x, i.y - 16, 16, 0.8);
+        }
       }
     }
     this.items = this.items.filter((i) => i.x > -30 && !i.taken);
@@ -615,7 +625,13 @@ export class RunnerGame {
     g.fillStyle = '#5fbf5f';
     g.fillRect(-20, GROUND - 8, W + 40, 4);
 
-    for (const i of this.items) this._ball(i.x, i.y + Math.sin(i.age * 4) * 4, 9);
+    for (const i of this.items) {
+      const y = i.y + Math.sin(i.age * 4) * 4;
+      if (i.heart) {
+        this.g.fillStyle = '#ffffffcc'; this._circle(i.x, y, 13);
+        this._heart(i.x, y + 1, 9, '#ff4a5a');
+      } else this._ball(i.x, y, 9);
+    }
     for (const o of this.things) if (!o.gone) this._thing(o);
     for (const c of this.catches) {
       // the ball wobbles three times, then it's caught
@@ -780,14 +796,18 @@ export class RunnerGame {
       g.fillStyle = '#f7a8b8'; this._circle(-9, -12, 2.5);
     } else {
       // Shellroll: a little blue armoured creature that curls up and rolls
+      // The shell spins around its own middle; the face stays upright on it
+      g.translate(0, -13);
+      g.save();
       g.rotate(-o.age * 12);
-      g.fillStyle = '#3d6fd1'; this._circle(0, -13, 13);
+      g.fillStyle = '#3d6fd1'; this._circle(0, 0, 13);
       g.fillStyle = '#9cc1ff';
-      for (let i = 0; i < 4; i++) { const a = i * 1.57; g.fillRect(Math.cos(a) * 6 - 2, -13 + Math.sin(a) * 6 - 2, 4, 4); }
-      g.strokeStyle = '#24479a'; g.lineWidth = 2; g.beginPath(); g.arc(0, -13, 9, 0, 6.2832); g.stroke();
-      g.rotate(o.age * 12);
+      for (let i = 0; i < 4; i++) { const a = i * 1.57; g.fillRect(Math.cos(a) * 6 - 2, Math.sin(a) * 6 - 2, 4, 4); }
+      g.strokeStyle = '#24479a'; g.lineWidth = 2; g.beginPath(); g.arc(0, 0, 9, 0, 6.2832); g.stroke();
+      g.restore();
+      g.fillStyle = '#5b8be6'; g.beginPath(); g.ellipse(-4, -2, 7, 6, 0, 0, 6.2832); g.fill();   // face patch
       g.scale(-1, 1);
-      this._eyes(4, -16, 2.6);
+      this._eyes(3.5, -3, 2.6);
     }
     g.restore();
   }
