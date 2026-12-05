@@ -8,7 +8,7 @@
 // The ball sends {"t":"hop","j":jumps,"b":presses}: counters, so a lost
 // notification only delays an action. It also comes 4 times a second as a
 // sign of life.
-import { t, getLang } from './i18n.js?v=38ab8a8f';
+import { t, getLang } from './i18n.js?v=48c0adee';
 
 const W = 640, H = 360;               // game world; scaled to the screen
 const GROUND = 300;                    // y of the path
@@ -21,9 +21,9 @@ const KEY_MUTE = 'pokeball-flight-mute', KEY_NAME = 'pokeball-flight-name';   //
 // The ball notices a jump ~60 ms after take-off (and Bluetooth adds a bit):
 // slower levels leave more room for that
 const LEVELS = {
-  easy: { hearts: 3, speed: 190, accel: 3, gap: 1.35, balls: 5 },
-  normal: { hearts: 2, speed: 230, accel: 5, gap: 1.15, balls: 4 },
-  hard: { hearts: 1, speed: 270, accel: 7, gap: 1.0, balls: 3 },
+  easy: { hearts: 3, speed: 190, accel: 2.5, gap: [2.2, 3.8], balls: 5, pairs: false },
+  normal: { hearts: 2, speed: 230, accel: 4, gap: [1.5, 2.7], balls: 4, pairs: true },
+  hard: { hearts: 1, speed: 270, accel: 6, gap: [1.1, 2.0], balls: 3, pairs: true },
 };
 // w/h: hit box. Creatures can be caught; scenery has to be jumped.
 const THINGS = {
@@ -361,7 +361,11 @@ export class RunnerGame {
     me.balls--;
     me.cool = 0.35;
     me.throwing = 0.25;
-    this.shots.push({ x: ME_X + 14, y: me.y - 34, vx: 430, vy: -170 });
+    // Always hits: the ball flies to the nearest wild creature ahead
+    const target = this.things.filter((o) => THINGS[o.type].wild && !o.gone && !o.aimed && o.x > ME_X + 10)
+      .sort((a, b) => a.x - b.x)[0] || null;
+    if (target) target.aimed = true;
+    this.shots.push({ x: ME_X + 14, y: me.y - 34, vx: 430, vy: -170, target });
     this.sounds.throw();
   }
 
@@ -403,8 +407,8 @@ export class RunnerGame {
     const d = THINGS[type];
     this.things.push({ type, x: W + 40, w: d.w, h: d.h, age: 0, phase: rnd(0, 6) });
     // Sometimes two small ones close together (one long jump) once it gets going
-    let gap = rnd(1.0, 1.9) * this.cfg.gap;
-    if (t > 100 && type === 'rock' && Math.random() < 0.25) {
+    let gap = rnd(...this.cfg.gap);
+    if (this.cfg.pairs && t > 100 && type === 'rock' && Math.random() < 0.25) {
       this.things.push({ type: 'rock', x: W + 40 + 44, w: 26, h: 20, age: 0, phase: 0 });
       gap += 0.25;
     }
@@ -466,6 +470,17 @@ export class RunnerGame {
 
     // thrown balls
     for (const b of this.shots) {
+      const o = b.target;
+      if (o && !o.gone && !o.done) {
+        // homing: straight to the creature (it moves too), a bit faster than it
+        const tx = o.x, ty = GROUND - this._lift(o) - o.h / 2;
+        const d = Math.hypot(tx - b.x, ty - b.y);
+        if (d < 14) { b.hit = true; this._catch(o); continue; }
+        const v = Math.max(520, this.speed + 300);
+        b.x += (tx - b.x) / d * v * dt;
+        b.y += (ty - b.y) / d * v * dt;
+        continue;
+      }
       b.vy += 600 * dt;
       b.x += b.vx * dt;
       b.y += b.vy * dt;

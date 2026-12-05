@@ -1,11 +1,11 @@
-import { PokeballBLE } from './pokeball-ble.js?v=38ab8a8f';
-import { VoiceRecorder, playPcm } from './recorder.js?v=38ab8a8f';
-import { t, tErr, gameName, gameDesc, getLang, setLang, applyStatic } from './i18n.js?v=38ab8a8f';
-import { Pokedex } from './pokedex.js?v=38ab8a8f';
-import { matchGame } from './voice-games.js?v=38ab8a8f';
-import { setVoiceFx, VOICE_FX_DEFAULTS } from './pokedex-speech.js?v=38ab8a8f';
-import { FlightGame } from './flight.js?v=38ab8a8f';
-import { RunnerGame } from './runner.js?v=38ab8a8f';
+import { PokeballBLE } from './pokeball-ble.js?v=48c0adee';
+import { VoiceRecorder, playPcm } from './recorder.js?v=48c0adee';
+import { t, tErr, gameName, gameDesc, getLang, setLang, applyStatic } from './i18n.js?v=48c0adee';
+import { Pokedex } from './pokedex.js?v=48c0adee';
+import { matchGame } from './voice-games.js?v=48c0adee';
+import { setVoiceFx, VOICE_FX_DEFAULTS } from './pokedex-speech.js?v=48c0adee';
+import { FlightGame } from './flight.js?v=48c0adee';
+import { RunnerGame } from './runner.js?v=48c0adee';
 
 const $ = (s) => document.querySelector(s);
 const ble = new PokeballBLE();

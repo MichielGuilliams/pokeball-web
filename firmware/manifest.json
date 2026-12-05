@@ -1,6 +1,6 @@
 {
-    "version":  "0.7.28",
+    "version":  "0.7.29",
     "file":  "pokeball.bin",
-    "notes":  "New game: Trainer Run (jump with the ball, button throws a capture ball)",
+    "notes":  "Trainer Run: quicker jumps, fewer obstacles on easy, throws always hit; Catch! notices throws sooner",
     "date":  "2026-12-06"
 }
