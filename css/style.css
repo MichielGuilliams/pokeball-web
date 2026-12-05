@@ -231,6 +231,9 @@ button.big { font-size: 1.1rem; padding: 14px 20px; flex: 1; }
 /* Sky Pilot: full-screen game */
 .flight { position: fixed; inset: 0; z-index: 20; background: #0b2a42; display: grid; place-items: center; overflow: hidden; touch-action: none; }
 .flight canvas { display: block; }
+.runner { background: #1d3b1f; }
+.fl-go { margin-bottom: 8px; padding: 10px 28px; font-size: 1.1rem; }
+.fl-go[hidden] { display: none; }
 .fl-top { position: absolute; top: max(8px, env(safe-area-inset-top)); right: 8px; display: flex; gap: 8px; }
 .fl-top button { opacity: .85; }
 .fl-panel { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(330px, calc(100% - 32px));
@@ -285,6 +288,20 @@ body.ball-locked .lockable > div { opacity: .45; pointer-events: none; }
 progress { width: 100%; height: 18px; }
 
 .banner { margin: 16px; padding: 12px 16px; border-radius: 12px; background: #fff3cd; color: #5c4400; }
+.gate { display: none; }
+/* Nothing of the site works without a ball: only the connect screen (and messages) */
+body:not(.connected) > :not(#gate):not(#toast):not(script):not(template) { display: none !important; }
+body:not(.connected) .gate { display: grid; place-items: center; min-height: 100vh; min-height: 100dvh; padding: 24px; }
+.gate-box { width: min(420px, 100%); text-align: center; display: grid; gap: 14px; justify-items: center; }
+.gate-logo { width: 110px; height: 110px; border-width: 7px; }
+.gate-logo::after { width: 32px; height: 32px; border-width: 6px; }
+.gate-box h1 { margin: 0; font-size: 2rem; }
+.gate-text { margin: 0; font-size: 1.1rem; color: var(--muted); }
+.gate-btn { font-size: 1.3rem; padding: 14px 40px; border-radius: 999px; }
+.gate-status { margin: 0; min-height: 1.4em; color: var(--muted); }
+.gate-lang { display: flex; gap: 8px; }
+.gate-lang button { padding: 6px 12px; font-size: .9rem; }
+.gate-lang button.active { background: var(--red); border-color: var(--red-dark); color: #fff; }
 .toast {
   position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%);
   background: var(--ink); color: var(--bg); padding: 10px 18px; border-radius: 12px;

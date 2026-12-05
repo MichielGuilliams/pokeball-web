@@ -1,6 +1,6 @@
 {
-    "version":  "0.7.27",
+    "version":  "0.7.28",
     "file":  "pokeball.bin",
-    "notes":  "Calibration: tick before measuring, tune when done, shows the measured g",
-    "date":  "2026-12-05"
+    "notes":  "New game: Trainer Run (jump with the ball, button throws a capture ball)",
+    "date":  "2026-12-06"
 }

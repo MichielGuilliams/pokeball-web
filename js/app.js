@@ -1,10 +1,11 @@
-import { PokeballBLE } from './pokeball-ble.js?v=019cb4f7';
-import { VoiceRecorder, playPcm } from './recorder.js?v=019cb4f7';
-import { t, tErr, gameName, gameDesc, getLang, setLang, applyStatic } from './i18n.js?v=019cb4f7';
-import { Pokedex } from './pokedex.js?v=019cb4f7';
-import { matchGame } from './voice-games.js?v=019cb4f7';
-import { setVoiceFx, VOICE_FX_DEFAULTS } from './pokedex-speech.js?v=019cb4f7';
-import { FlightGame } from './flight.js?v=019cb4f7';
+import { PokeballBLE } from './pokeball-ble.js?v=38ab8a8f';
+import { VoiceRecorder, playPcm } from './recorder.js?v=38ab8a8f';
+import { t, tErr, gameName, gameDesc, getLang, setLang, applyStatic } from './i18n.js?v=38ab8a8f';
+import { Pokedex } from './pokedex.js?v=38ab8a8f';
+import { matchGame } from './voice-games.js?v=38ab8a8f';
+import { setVoiceFx, VOICE_FX_DEFAULTS } from './pokedex-speech.js?v=38ab8a8f';
+import { FlightGame } from './flight.js?v=38ab8a8f';
+import { RunnerGame } from './runner.js?v=38ab8a8f';
 
 const $ = (s) => document.querySelector(s);
 const ble = new PokeballBLE();
@@ -82,10 +83,22 @@ async function safe(fn) {
 
 function renderConn() {
   $('#btn-connect').textContent = t(state.conn === 'connected' ? 'btn.disconnect' : 'btn.connect');
+  $('#btn-gate').disabled = state.conn === 'connecting' || !PokeballBLE.supported();
+  $('#gate-status').textContent = state.conn === 'connecting' ? t('status.connecting') : '';
+  for (const b of document.querySelectorAll('.gate-lang button')) b.classList.toggle('active', b.dataset.lang === getLang());
   if (state.conn === 'connected' && state.info) { renderInfo(); return; }
   $('#status-line').textContent = t(state.conn === 'connecting' ? 'status.connecting'
     : state.conn === 'connected' ? 'status.connected' : 'status.notConnected');
   renderBattery();
+}
+
+// The connect screen (shown until a ball is connected)
+$('#btn-gate').addEventListener('click', () => { if (!ble.connected) $('#btn-connect').click(); });
+for (const b of document.querySelectorAll('.gate-lang button')) {
+  b.addEventListener('click', () => {
+    $('#lang').value = b.dataset.lang;
+    $('#lang').dispatchEvent(new Event('change'));
+  });
 }
 
 $('#btn-connect').addEventListener('click', () => safe(async () => {
@@ -108,6 +121,7 @@ ble.addEventListener('disconnected', () => {
   state.lock = null;
   renderLock();
   flight?.lost();
+  runner?.lost();
   $('#btn-menu').classList.remove('has-update');
   for (const id of ['#sum-sound', '#sum-device']) $(id).textContent = '';
   $('#sum-device').classList.remove('alert');
@@ -132,6 +146,9 @@ function handleMessage(m) {
       break;
     case 'pad':
       flight?.pad(m);
+      break;
+    case 'hop':
+      runner?.hop(m);
       break;
     case 'sleeping':   // the ball goes to sleep (no activity, or the sleep button) and drops the connection
       toast(t('sleep.going'), 8000);
@@ -194,7 +211,7 @@ function handleMessage(m) {
       break;
     case 'score':
       state.scores[m.i] = m;
-      if (!state.scores.includes(undefined)) { renderScores(); flight?.scoresChanged(); }
+      if (!state.scores.includes(undefined)) { renderScores(); flight?.scoresChanged(); runner?.scoresChanged(); }
       break;
     case 'result':
       showResult(m);
@@ -537,32 +554,64 @@ function syncFlight() {
         lastFx = performance.now();
         ble.command({ cmd: 'fx', name }).catch((e) => console.warn('fx:', e));
       },
-      board: hasFlightScores() ? {
-        list: (level) => state.scores.filter((s) => s?.game === 'flight' && s.level === level).sort((a, b) => a.rank - b.rank),
-        names: () => state.players.filter((p) => p?.active && p.name).map((p) => p.name),
-        save: async (r) => {
-          const res = ble._waitFor((m) => (m.t === 'result' && m.game === 'flight' ? true : undefined), 8000);
-          await ble.command({ cmd: 'add_score', game: 'flight', ...r });
-          return (await res).rank;
-        },
-      } : null,
+      board: hasFlightScores() ? webBoard('flight') : null,
       onExit: () => {
         closeFlight();
         if (ble.connected) safe(() => ble.command({ cmd: 'stop_game' }));
       },
     });
   } else if (!on) closeFlight();
+  syncRunner();
 }
 function closeFlight() {
   flight?.close();
   flight = null;
 }
 
+// ------------------------------------------------------------ Trainer Run
+
+// Same as Sky Pilot: the game runs here while the ball is in "runner"
+let runner = null;
+function syncRunner() {
+  const on = state.current === 'runner';
+  if (on && !runner) {
+    runner = new RunnerGame({
+      fx: (name) => { if (ble.connected) ble.command({ cmd: 'fx', name }).catch((e) => console.warn('fx:', e)); },
+      board: webBoard('runner'),
+      onExit: () => {
+        closeRunner();
+        if (ble.connected) safe(() => ble.command({ cmd: 'stop_game' }));
+      },
+    });
+  } else if (!on) closeRunner();
+}
+function closeRunner() {
+  runner?.close();
+  runner = null;
+}
+
+// Leaderboard of a game that runs on the website (top 10 per level, on the ball)
+function webBoard(game) {
+  return {
+    list: (level) => state.scores.filter((s) => s?.game === game && s.level === level).sort((a, b) => a.rank - b.rank),
+    names: () => state.players.filter((p) => p?.active && p.name).map((p) => p.name),
+    save: async (r) => {
+      const res = ble._waitFor((m) => (m.t === 'result' && m.game === game ? true : undefined), 8000);
+      await ble.command({ cmd: 'add_score', game, ...r });
+      return (await res).rank;
+    },
+  };
+}
+
 // ------------------------------------------------------------ leaderboard
 
 const tabLabel = (n) => (n === 0 ? t('scores.noNames') : n === 1 ? t('scores.onePlayer') : t('scores.players', { n }));
-const scoreGameName = (id) => gameName(state.games.find((g) => g?.id === id) || { id, name: { shake_it: 'Shake It!', flight: 'Sky Pilot' }[id] || 'Pass To...' });
+const scoreGameName = (id) => gameName(state.games.find((g) => g?.id === id) || { id, name: { shake_it: 'Shake It!', flight: 'Sky Pilot', runner: 'Trainer Run' }[id] || 'Pass To...' });
 const hasFlightScores = () => !!state.info && cmpVersion(state.info.fw, '0.7.16') >= 0;
+const hasRunner = () => !!state.info && cmpVersion(state.info.fw, '0.7.28') >= 0;
+// Games that run on the website: a top 10 per level
+const isWebGame = (g) => g === 'flight' || g === 'runner';
+const webLevel = () => (['easy', 'normal', 'hard'].includes(state.flightTab) ? state.flightTab : 'easy');
 const hasShakeScores = () => !!state.info && cmpVersion(state.info.fw, '0.7.12') >= 0;
 // Shake It!: tenths of a second
 const fmtScore = (game, score) => (game === 'shake_it'
@@ -619,19 +668,19 @@ function renderScores() {
     if (!hasShakeScores()) state.scoreGame = 'pass_to';
   }
   const game = state.scoreGame;
-  scoreButtons('#score-games', ['pass_to', 'shake_it', ...(hasFlightScores() ? ['flight'] : [])], game, scoreGameName, (g) => { state.scoreGame = g; });
-  $('#scores-hint').textContent = t({ shake_it: 'scores.hintShake', flight: 'scores.hintFlight' }[game] || 'scores.hint');
+  scoreButtons('#score-games', ['pass_to', 'shake_it', ...(hasFlightScores() ? ['flight'] : []), ...(hasRunner() ? ['runner'] : [])], game, scoreGameName, (g) => { state.scoreGame = g; });
+  $('#scores-hint').textContent = t({ shake_it: 'scores.hintShake', flight: 'scores.hintFlight', runner: 'scores.hintRunner' }[game] || 'scores.hint');
 
   let rows = state.scores.filter((s) => s && (s.game || 'pass_to') === game);
   const isNew = (s) => {
     const r = state.lastResult;
-    return !!r && (r.game || 'pass_to') === game && r.rank === s.rank && (game === 'shake_it' || r.players === s.players || (game === 'flight' && r.level === s.level));
+    return !!r && (r.game || 'pass_to') === game && r.rank === s.rank && (game === 'shake_it' || r.players === s.players || (isWebGame(game) && r.level === s.level));
   };
   // Pass To...: a list per number of players. Sky Pilot: per level
   $('#score-tabs').hidden = game === 'shake_it';
-  if (game === 'flight') {
+  if (isWebGame(game)) {
     const levels = ['easy', 'normal', 'hard'];
-    const tab = levels.includes(state.flightTab) ? state.flightTab : 'easy';
+    const tab = webLevel();
     scoreButtons('#score-tabs', levels, tab, (l) => t('fl.' + l), (l) => { state.flightTab = l; });
     rows = rows.filter((s) => s.level === tab);
   }
@@ -657,18 +706,18 @@ function renderScores() {
     };
     cell('s-rank', ['🥇', '🥈', '🥉'][s.rank] || `${s.rank + 1}`);
     cell('s-score', fmtScore(game, s.score));
-    cell('s-names', game === 'flight' ? `${s.names || '?'} · ${t('fl.wave', { n: s.wave })}` : s.names || (game === 'shake_it' ? t('scores.noNames') : ''));
+    cell('s-names', isWebGame(game) ? `${s.names || '?'} · ${t(game === 'runner' ? 'tr.caughtN' : 'fl.wave', { n: s.wave })}` : s.names || (game === 'shake_it' ? t('scores.noNames') : ''));
     cell('s-date', s.time ? new Date(s.time * 1000).toLocaleDateString(getLang(), { day: 'numeric', month: 'short', year: 'numeric' }) : '');
     return li;
   }));
-  $('#scores-empty').textContent = rows.length ? '' : t({ shake_it: 'scores.emptyShake', flight: 'scores.emptyFlight' }[game] || 'scores.empty');
+  $('#scores-empty').textContent = rows.length ? '' : t({ shake_it: 'scores.emptyShake', flight: 'scores.emptyFlight', runner: 'scores.emptyRunner' }[game] || 'scores.empty');
   $('#btn-scores-clear').hidden = !rows.length;
 }
 
 function showResult(m) {
   state.lastResult = m;
   state.scoreGame = m.game || 'pass_to';
-  if (m.game === 'flight') {      // the game shows it itself
+  if (isWebGame(m.game)) {      // the game shows it itself
     state.flightTab = m.level;
     renderScores();
     return;
@@ -687,9 +736,9 @@ function showResult(m) {
 
 $('#btn-scores-clear').addEventListener('click', () => safe(async () => {
   const game = state.scoreGame;
-  if (game === 'flight') {
-    const level = ['easy', 'normal', 'hard'].includes(state.flightTab) ? state.flightTab : 'easy';
-    if (!confirm(t('scores.clearConfirm', { list: `${scoreGameName('flight')}: ${t('fl.' + level)}` }))) return;
+  if (isWebGame(game)) {
+    const level = webLevel();
+    if (!confirm(t('scores.clearConfirm', { list: `${scoreGameName(game)}: ${t('fl.' + level)}` }))) return;
     state.lastResult = null;
     await ble.command({ cmd: 'clear_scores', game, level });
     return;
@@ -1307,5 +1356,6 @@ window.__pokeball = {
   state,
   get pokedex() { return pokedex; },
   get flight() { return flight; },
+  get runner() { return runner; },
   ble,
 };
