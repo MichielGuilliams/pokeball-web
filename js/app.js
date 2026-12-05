@@ -1,10 +1,10 @@
-import { PokeballBLE } from './pokeball-ble.js?v=78a37e0a';
-import { VoiceRecorder, playPcm } from './recorder.js?v=78a37e0a';
-import { t, tErr, gameName, gameDesc, getLang, setLang, applyStatic } from './i18n.js?v=78a37e0a';
-import { Pokedex } from './pokedex.js?v=78a37e0a';
-import { matchGame } from './voice-games.js?v=78a37e0a';
-import { setVoiceFx, VOICE_FX_DEFAULTS } from './pokedex-speech.js?v=78a37e0a';
-import { FlightGame } from './flight.js?v=78a37e0a';
+import { PokeballBLE } from './pokeball-ble.js?v=019cb4f7';
+import { VoiceRecorder, playPcm } from './recorder.js?v=019cb4f7';
+import { t, tErr, gameName, gameDesc, getLang, setLang, applyStatic } from './i18n.js?v=019cb4f7';
+import { Pokedex } from './pokedex.js?v=019cb4f7';
+import { matchGame } from './voice-games.js?v=019cb4f7';
+import { setVoiceFx, VOICE_FX_DEFAULTS } from './pokedex-speech.js?v=019cb4f7';
+import { FlightGame } from './flight.js?v=019cb4f7';
 
 const $ = (s) => document.querySelector(s);
 const ble = new PokeballBLE();
@@ -138,11 +138,12 @@ function handleMessage(m) {
       break;
     case 'sensors':   // every 10 s: temperature and battery (fields only when measured)
       if (state.info) {
-        for (const k of ['temp', 'bat', 'mv', 'chg']) {
+        for (const k of ['temp', 'g', 'bat', 'mv', 'chg']) {
           if (k in m) state.info[k] = m[k]; else delete state.info[k];
         }
         renderTemp();
         renderBattery();
+        renderMotion();
       }
       break;
     case 'games':
@@ -205,9 +206,9 @@ function handleMessage(m) {
       break;
     case 'calib':
       if (m.ok) {
-        if (state.info) state.info.imuCal = true;
+        if (state.info) Object.assign(state.info, { imuCal: true, calBefore: m.before });
         renderMotion();
-        toast(t('calib.done', { g: m.before.toFixed(3), dps: m.gyro.toFixed(1) }), 6000);
+        toast(t('calib.done', { g: fmtG(m.before), dps: m.gyro.toFixed(1) }), 8000);
       } else {
         toast(t(m.msg === 'moved' ? 'calib.moved' : 'calib.failed'), 5000);
       }
@@ -292,12 +293,18 @@ function renderTemp() {
     : '–';
 }
 
+// 1.052 -> "1.052" ("1,052" in Dutch)
+function fmtG(g) { return g.toLocaleString(getLang() === 'nl' ? 'nl-BE' : 'en', { minimumFractionDigits: 3, maximumFractionDigits: 3 }); }
+
 function renderMotion() {
   const i = state.conn === 'connected' ? state.info : null;
   let txt = '–';
   if (i && !i.imu) txt = t('word.notConnected');
   else if (i && 'imuCal' in i) txt = t(i.imuCal ? 'cal.yes' : 'cal.no');
-  $('#cal-line').textContent = txt;
+  let detail = '';
+  if (i && i.imu && i.imuCal && i.calBefore) detail += ' · ' + t('cal.before', { g: fmtG(i.calBefore) });
+  if (i && i.imu && typeof i.g === 'number') detail += ' · ' + t('cal.now', { g: fmtG(i.g) });
+  $('#cal-line').textContent = txt + detail;
   $('#sum-motion').textContent = i ? (txt === '–' ? '' : txt) : '';
   $('#btn-calibrate').disabled = !!i && !i.imu;
 }

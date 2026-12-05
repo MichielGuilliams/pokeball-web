@@ -1,6 +1,6 @@
 {
-    "version":  "0.7.26",
+    "version":  "0.7.27",
     "file":  "pokeball.bin",
-    "notes":  "Music player has its own colour (pink); sleep fix",
+    "notes":  "Calibration: tick before measuring, tune when done, shows the measured g",
     "date":  "2026-12-05"
 }
