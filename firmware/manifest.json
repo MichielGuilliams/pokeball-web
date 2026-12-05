@@ -1,6 +1,6 @@
 {
-    "version":  "0.7.21",
+    "version":  "0.7.24",
     "file":  "pokeball.bin",
-    "notes":  "Music player: pause and resume",
-    "date":  "2026-12-02"
+    "notes":  "Longer battery life while awake (CPU slows down and dozes when quiet); LED ring removed, Pass To ticks every second",
+    "date":  "2026-12-05"
 }

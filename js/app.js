@@ -1,10 +1,10 @@
-import { PokeballBLE } from './pokeball-ble.js?v=b6f087b2';
-import { VoiceRecorder, playPcm } from './recorder.js?v=b6f087b2';
-import { t, tErr, gameName, gameDesc, getLang, setLang, applyStatic } from './i18n.js?v=b6f087b2';
-import { Pokedex } from './pokedex.js?v=b6f087b2';
-import { matchGame } from './voice-games.js?v=b6f087b2';
-import { setVoiceFx, VOICE_FX_DEFAULTS } from './pokedex-speech.js?v=b6f087b2';
-import { FlightGame } from './flight.js?v=b6f087b2';
+import { PokeballBLE } from './pokeball-ble.js?v=3f4cf2e3';
+import { VoiceRecorder, playPcm } from './recorder.js?v=3f4cf2e3';
+import { t, tErr, gameName, gameDesc, getLang, setLang, applyStatic } from './i18n.js?v=3f4cf2e3';
+import { Pokedex } from './pokedex.js?v=3f4cf2e3';
+import { matchGame } from './voice-games.js?v=3f4cf2e3';
+import { setVoiceFx, VOICE_FX_DEFAULTS } from './pokedex-speech.js?v=3f4cf2e3';
+import { FlightGame } from './flight.js?v=3f4cf2e3';
 
 const $ = (s) => document.querySelector(s);
 const ble = new PokeballBLE();
@@ -133,6 +133,9 @@ function handleMessage(m) {
     case 'pad':
       flight?.pad(m);
       break;
+    case 'sleeping':   // the ball goes to sleep (no activity, or the sleep button) and drops the connection
+      toast(t('sleep.going'), 8000);
+      break;
     case 'sensors':   // every 10 s: temperature and battery (fields only when measured)
       if (state.info) {
         for (const k of ['temp', 'bat', 'mv', 'chg']) {
@@ -231,8 +234,6 @@ function renderInfo() {
   $('#volume').value = i.vol;
   $('#volume-val').textContent = i.vol;
   $('#sum-sound').textContent = `${i.vol}%`;
-  $('#lights-row').hidden = !('lights' in i);
-  $('#lights').checked = i.lights !== false;
   const facts = [
     ['device.fw', i.fw],
     ['device.idf', i.idf],
@@ -853,12 +854,6 @@ $('#volume').addEventListener('input', (e) => {
   clearTimeout(volTimer);
   volTimer = setTimeout(() => safe(() => ble.command({ cmd: 'set_volume', volume: parseInt(e.target.value, 10) })), 250);
 });
-$('#lights').addEventListener('change', (e) => safe(async () => {
-  try { await ble.command({ cmd: 'set_lights', on: e.target.checked }); } catch (err) {
-    e.target.checked = !e.target.checked;
-    throw err;
-  }
-}));
 $('#btn-test').addEventListener('click', () => safe(() => ble.command({ cmd: 'test' })));
 // The ball yawns, sleeps and drops the connection; its button wakes it again
 $('#btn-sleep').addEventListener('click', () => safe(async () => {

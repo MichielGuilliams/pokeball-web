@@ -7,7 +7,7 @@
   <meta name="theme-color" content="#e3350d">
   <link rel="icon" href="icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="icon-180.png">
-  <link rel="stylesheet" href="css/style.css?v=b6f087b2">
+  <link rel="stylesheet" href="css/style.css?v=3f4cf2e3">
   <!-- The Piper voice library imports "onnxruntime-web" by name; this tells the browser where it is -->
   <script type="importmap">
     { "imports": { "onnxruntime-web": "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.18.0/dist/esm/ort.min.js" } }
@@ -125,16 +125,14 @@
     </div>
 
     <details class="card group lockable" data-group="sound" open>
-      <summary><span class="g-icon">🔊</span><span class="g-title" data-i18n="settings.sound">Sound &amp; lights</span><span id="sum-sound" class="g-val"></span></summary>
+      <summary><span class="g-icon">🔊</span><span class="g-title" data-i18n="settings.sound">Sound</span><span id="sum-sound" class="g-val"></span></summary>
       <div class="needs-conn">
         <label class="slider"><span data-i18n="settings.volume">Volume</span>
           <input id="volume" type="range" min="0" max="100" step="5">
           <span id="volume-val"></span>
         </label>
-        <label id="lights-row" class="check" hidden><span data-i18n="settings.lights">Lights</span>
-          <input id="lights" type="checkbox"></label>
         <div class="row">
-          <button id="btn-test" data-i18n="settings.test">Test sound &amp; lights</button>
+          <button id="btn-test" data-i18n="settings.test">Test sound</button>
         </div>
       </div>
     </details>
@@ -237,6 +235,6 @@
     </li>
   </template>
 
-  <script type="module" src="js/app.js?v=b6f087b2"></script>
+  <script type="module" src="js/app.js?v=3f4cf2e3"></script>
 </body>
 </html>
