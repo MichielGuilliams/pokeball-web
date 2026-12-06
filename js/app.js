@@ -1,12 +1,12 @@
-import { PokeballBLE } from './pokeball-ble.js?v=c7eac460';
-import { VoiceRecorder, playPcm } from './recorder.js?v=c7eac460';
-import { t, tErr, gameName, gameDesc, getLang, setLang, applyStatic } from './i18n.js?v=c7eac460';
-import { Pokedex } from './pokedex.js?v=c7eac460';
-import { allSpecies } from './pokedex-brain.js?v=c7eac460';
-import { matchGame } from './voice-games.js?v=c7eac460';
-import { setVoiceFx, VOICE_FX_DEFAULTS, VOICE_PRESETS, presetOf } from './pokedex-speech.js?v=c7eac460';
-import { FlightGame } from './flight.js?v=c7eac460';
-import { RunnerGame } from './runner.js?v=c7eac460';
+import { PokeballBLE } from './pokeball-ble.js?v=8730b372';
+import { VoiceRecorder, playPcm } from './recorder.js?v=8730b372';
+import { t, tErr, gameName, gameDesc, getLang, setLang, applyStatic } from './i18n.js?v=8730b372';
+import { Pokedex } from './pokedex.js?v=8730b372';
+import { allSpecies } from './pokedex-brain.js?v=8730b372';
+import { matchGame } from './voice-games.js?v=8730b372';
+import { setVoiceFx, VOICE_FX_DEFAULTS, VOICE_PRESETS, presetOf } from './pokedex-speech.js?v=8730b372';
+import { FlightGame } from './flight.js?v=8730b372';
+import { RunnerGame } from './runner.js?v=8730b372';
 
 const $ = (s) => document.querySelector(s);
 const ble = new PokeballBLE();
@@ -1265,7 +1265,7 @@ $('#btn-voice-test').addEventListener('click', () => safe(() => pokedex.demo(fxL
 
 // Pokédex answers saved on the ball's SD card (firmware 0.7.30+)
 const canSaveAnswers = () => !!state.sd && !!state.info && cmpVersion(state.info.fw, '0.7.30') >= 0;
-const ballAddsFx = () => !!state.info && cmpVersion(state.info.fw, '0.7.37') >= 0;
+function ballAddsFx() { return !!state.info && cmpVersion(state.info.fw, '0.7.37') >= 0; }   // declared: renderFx() runs before this line
 const pokedex = new Pokedex(ble, getLang, getVoice, canSaveAnswers, ballAddsFx);
 const pdx = { status: null, question: null, answer: null, preparing: false };   // shown in #sec-pokedex
 
