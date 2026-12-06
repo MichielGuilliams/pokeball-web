@@ -13,9 +13,9 @@
 // Events (CustomEvent detail):
 //   'status'  { state: 'listening' | 'loading' (pct) | 'transcribing' | 'thinking' | 'speaking' | 'sending' | 'idle' }
 //   'question' { text }      'answer' { text, pokemon, kind }      'error' { message }
-import { AdpcmState, adpcmDecode, adpcmEncode } from './adpcm.js?v=8730b372';
-import { allSpecies, answerFor, answerQuestion } from './pokedex-brain.js?v=8730b372';
-import { VOICE_PRESETS, requireVoiceWorker, loadListener, preloadNaturalVoice, preloadSpeaker, speak, transcribe, voiceFx } from './pokedex-speech.js?v=8730b372';
+import { AdpcmState, adpcmDecode, adpcmEncode } from './adpcm.js?v=73aee549';
+import { allSpecies, answerFor, answerQuestion, spokenText } from './pokedex-brain.js?v=73aee549';
+import { VOICE_PRESETS, requireVoiceWorker, loadListener, preloadNaturalVoice, preloadSpeaker, speak, transcribe, voiceFx } from './pokedex-speech.js?v=73aee549';
 
 // Raise when the answer text or the voice processing changes: saved answers
 // then go to a new folder (the old ones are no longer used)
@@ -431,7 +431,7 @@ export class Pokedex extends EventTarget {
     try {
       await this._exclusive(() => this._speakAndSend(lang === 'nl'
         ? 'Pokédex actief. Piekatsjoe. Type: elektrisch. Lengte: 40 centimeter. Gewicht: 6 kilo. Evolueert in Raitsjoe.'
-        : 'Hello! I am the Pokédex. Pikachu, the Mouse Pokémon. It is an electric type Pokémon.', lang, true));
+        : spokenText('Hello! I am the Pokédex. Pikachu, the Mouse Pokémon. It is an electric type Pokémon.', 'en'), lang, true));
       this._emit('status', { state: 'idle' });
     } catch (e) {
       this._emit('error', { message: e.message || String(e) });   // stays visible under the button

@@ -591,8 +591,11 @@ function spokenText(text, lang) {
   let out = text;
   for (const n of names) out = out.split(n).join('\u0000' + names.indexOf(n) + '\u0000');
   for (const n of names) out = out.split('\u0000' + names.indexOf(n) + '\u0000').join(sayName(n, lang));
+  // Names in the respelling table that weren't looked up (fixed sentences like the voice test)
+  if (lang !== 'nl') out = out.replace(/\b[A-Z][a-z]+\b/g, (w) => SAY_EN[w.toLowerCase()] || w);
   return out;
 }
+export { spokenText };
 
 // text: what was asked. alsoHeard: other transcripts of the same question
 // (e.g. an English pass, better at names); the best name match wins.
