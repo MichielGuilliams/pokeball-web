@@ -7,7 +7,7 @@
   <meta name="theme-color" content="#e3350d">
   <link rel="icon" href="icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="icon-180.png">
-  <link rel="stylesheet" href="css/style.css?v=ec0b22bd">
+  <link rel="stylesheet" href="css/style.css?v=b9f28f8b">
   <!-- The Piper voice library imports "onnxruntime-web" by name; this tells the browser where it is -->
   <script type="importmap">
     { "imports": { "onnxruntime-web": "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.18.0/dist/esm/ort.min.js" } }
@@ -192,6 +192,9 @@
             <button type="button" class="fx-lang-btn" data-lang="nl">NL</button>
             <button type="button" class="fx-lang-btn" data-lang="en">EN</button>
           </div>
+          <div id="fx-presets" class="fx-presets" role="group"></div>
+          <p id="voice-saved" class="hint"></p>
+          <div id="fx-sliders" class="voice-fx">
           <label class="slider"><span data-i18n="voice.speed">Speed</span>
             <input id="fx-speed" type="range" min="0.6" max="1.5" step="0.05"><span id="fx-speed-val"></span></label>
           <label class="slider"><span data-i18n="voice.pitch">Pitch</span>
@@ -200,13 +203,29 @@
             <input id="fx-robot" type="range" min="0" max="1" step="0.05"><span id="fx-robot-val"></span></label>
           <label class="slider"><span data-i18n="voice.metallic">Metallic</span>
             <input id="fx-metallic" type="range" min="0" max="1" step="0.05"><span id="fx-metallic-val"></span></label>
+          </div>
         </div>
         <div class="row">
           <button id="btn-voice-test" class="needs-conn" data-i18n="voice.test">Test on the ball</button>
-          <button id="btn-voice-reset" data-i18n="voice.reset">Reset</button>
         </div>
         <p id="voice-status" class="hint"></p>
         <p class="hint" data-i18n="voice.hint"></p>
+      </div>
+    </details>
+
+    <details id="dex-group" class="card group" data-group="dex" hidden>
+      <summary><span class="g-icon">📚</span><span class="g-title" data-i18n="dex.title">Pokémon list</span><span id="sum-dex" class="g-val"></span></summary>
+      <div class="needs-conn">
+        <p id="dex-count"></p>
+        <progress id="dex-progress" max="1" value="0" hidden></progress>
+        <p id="dex-state" class="hint"></p>
+        <p id="dex-stats" class="hint"></p>
+        <div class="row">
+          <button id="btn-dex-update" data-i18n="dex.update">Update Pokémon list</button>
+          <button id="btn-dex-stop" data-i18n="dex.stop" hidden>Stop</button>
+          <button id="btn-dex-clear" data-i18n="dex.clear">Remove saved answers</button>
+        </div>
+        <p class="hint" data-i18n="dex.hint"></p>
       </div>
     </details>
 
@@ -217,6 +236,30 @@
           <option value="en">English</option>
           <option value="nl">Nederlands</option>
         </select>
+      </div>
+    </details>
+
+    <details id="prep-group" class="card group" data-group="prep" hidden>
+      <summary><span class="g-icon">🛠</span><span class="g-title" data-i18n="prep.title">Make answers on this computer</span><span id="sum-prep" class="g-val"></span></summary>
+      <div>
+        <p id="prep-iso" class="hint"></p>
+        <progress id="prep-progress" max="1" value="0" hidden></progress>
+        <p id="prep-state" class="hint"></p>
+        <p id="prep-stats" class="hint"></p>
+        <div class="row">
+          <button id="btn-prep" data-i18n="prep.start">Choose folder and start…</button>
+          <button id="btn-prep-stop" data-i18n="dex.stop" hidden>Stop</button>
+        </div>
+        <p class="hint" data-i18n="prep.hint"></p>
+      </div>
+    </details>
+
+    <details id="usb-group" class="card group lockable" data-group="usb" hidden>
+      <summary><span class="g-icon">💾</span><span class="g-title" data-i18n="usb.title">USB drive</span><span id="sum-usb" class="g-val"></span></summary>
+      <div class="needs-conn">
+        <label class="check"><span data-i18n="usb.check">Show the SD card as a USB drive</span><input id="usb-drive" type="checkbox"></label>
+        <p id="usb-state" class="hint"></p>
+        <p class="hint" data-i18n="usb.hint"></p>
       </div>
     </details>
 
@@ -248,6 +291,6 @@
     </li>
   </template>
 
-  <script type="module" src="js/app.js?v=ec0b22bd"></script>
+  <script type="module" src="js/app.js?v=b9f28f8b"></script>
 </body>
 </html>

@@ -116,6 +116,11 @@ body:not(.connected) #btn-sleep { display: none; }   /* only useful while connec
 .fx-lang-btn { padding: 6px 12px; }
 .fx-lang-btn.active { background: var(--red); border-color: var(--red-dark); color: #fff; }
 .voice-fx { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; margin-top: 10px; }
+.fx-presets { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0; }
+.fx-presets button { padding: 6px 12px; }
+.fx-presets button.active { background: var(--red); border-color: var(--red-dark); color: #fff; }
+#fx-sliders { margin-top: 0; }
+#fx-sliders[hidden] { display: none; }
 .voice-fx .slider span:first-child { min-width: 5.5em; }
 .voice-fx .slider span:last-child { min-width: 3em; text-align: right; font-variant-numeric: tabular-nums; }
 @media (prefers-reduced-motion: reduce) { .drawer, .group summary::after { transition: none; } }

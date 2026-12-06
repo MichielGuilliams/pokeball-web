@@ -1,6 +1,6 @@
 {
-    "version":  "0.7.29",
+    "version":  "0.7.36",
     "file":  "pokeball.bin",
-    "notes":  "Trainer Run: quicker jumps, fewer obstacles on easy, throws always hit; Catch! notices throws sooner",
+    "notes":  "Faster USB drive (8 KB buffer)",
     "date":  "2026-12-06"
 }

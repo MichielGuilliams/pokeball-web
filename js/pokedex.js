@@ -1,23 +1,43 @@
 // Pokédex flow in the web app:
-//   ball records -> MIC packets (ADPCM) -> Whisper -> question -> PokéAPI answer
-//   -> robot voice -> ADPCM -> upload "answer.adp" -> {"cmd":"pokedex_answer"}
+//   ball records -> MIC packets (ADPCM) -> Whisper -> Pokémon name -> PokéAPI answer
+//   -> Pokédex voice -> ADPCM -> upload "answer.adp" -> {"cmd":"pokedex_answer"}
+//
+// Names only: every Pokémon has one fixed answer, so with an SD card (firmware
+// 0.7.30+) answers are saved on the ball, in a folder per language + voice
+// settings ("nl-1a2b3c4d/pikachu.adp"). The website asks the ball first
+// ({"cmd":"pokedex_answer","ok":true,"file":...}); only a missing answer is
+// spoken and uploaded (target "dex"). updateAll() saves every Pokémon at once.
 //
 // Events (CustomEvent detail):
 //   'status'  { state: 'listening' | 'loading' (pct) | 'transcribing' | 'thinking' | 'speaking' | 'sending' | 'idle' }
 //   'question' { text }      'answer' { text, pokemon, kind }      'error' { message }
-import { AdpcmState, adpcmDecode, adpcmEncode } from './adpcm.js?v=ec0b22bd';
-import { answerQuestion } from './pokedex-brain.js?v=ec0b22bd';
-import { loadListener, preloadNaturalVoice, preloadSpeaker, speak, transcribe } from './pokedex-speech.js?v=ec0b22bd';
+import { AdpcmState, adpcmDecode, adpcmEncode } from './adpcm.js?v=b9f28f8b';
+import { allSpecies, answerFor, answerQuestion } from './pokedex-brain.js?v=b9f28f8b';
+import { VOICE_PRESETS, requireVoiceWorker, loadListener, preloadNaturalVoice, preloadSpeaker, speak, transcribe, voiceFx } from './pokedex-speech.js?v=b9f28f8b';
+
+// Raise when the answer text or the voice processing changes: saved answers
+// then go to a new folder (the old ones are no longer used)
+const ANSWER_VERSION = 1;
+
+// FNV-1a, 8 hex digits
+function hash8(s) {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 0x01000193); }
+  return (h >>> 0).toString(16).padStart(8, '0');
+}
 
 const MIC_START = 1, MIC_DATA = 2, MIC_END = 3, MIC_CANCEL = 4;
 
 export class Pokedex extends EventTarget {
   // getVoice() -> 'pokedex' | 'natural' | 'robot'
-  constructor(ble, getLang, getVoice = () => 'pokedex') {
+  // canSave() -> true when the ball can keep answers (SD card, firmware 0.7.30+)
+  constructor(ble, getLang, getVoice = () => 'pokedex', canSave = () => false) {
     super();
     this.ble = ble;
     this.getLang = getLang;
     this.getVoice = getVoice;
+    this.canSave = canSave;
+    this._turn = Promise.resolve();   // one Bluetooth exchange at a time
     this.busy = false;
     this.rec = null;   // { st, chunks, nextSeq, lost }
     ble.addEventListener('mic', (e) => this._onMic(e.detail));
@@ -109,12 +129,19 @@ export class Pokedex extends EventTarget {
       for (const c of rec.chunks) { for (let i = 0; i < c.length; i++) samples[o + i] = c[i] / 32768; o += c.length; }
 
       this._emit('status', { state: 'transcribing' });
-      const text = await transcribe(samples, lang, (pct) => this._emit('status', { state: 'loading', pct }));
-      // Pokémon names are English words: an English pass writes them much better
-      // ("Pikachu" instead of "pikatsjoe"). The question words come from the first pass.
-      const alsoHeard = lang === 'nl' ? [await transcribe(samples, 'en')] : [];
+      const progress = (pct) => this._emit('status', { state: 'loading', pct });
+      // Only a name is asked for, and Pokémon names are English words: the
+      // English pass writes them best ("Pikachu", not "pikatsjoe"). Dutch: a
+      // Dutch pass only when that didn't find a Pokémon for sure.
+      const text = await transcribe(samples, 'en', progress);
+      let alsoHeard = [];
+      let answer = text ? await answerQuestion(text, lang) : null;
+      if (lang === 'nl' && (!answer?.slug || answer.guess)) {
+        alsoHeard = [await transcribe(samples, 'nl', progress)];
+        answer = await answerQuestion(text, lang, alsoHeard);
+      }
       this._emit('question', { text, alsoHeard });
-      await this._reply(text, lang, alsoHeard);
+      await this._reply(text || alsoHeard[0], lang, alsoHeard, answer);
     } catch (e) {
       console.error(e);
       this._emit('error', { message: e.message || String(e) });
@@ -141,27 +168,241 @@ export class Pokedex extends EventTarget {
     }
   }
 
-  async _reply(text, lang, alsoHeard = []) {
+  async _reply(text, lang, alsoHeard = [], answer = null) {
     this._emit('status', { state: 'thinking' });
-    const answer = text
+    answer ??= text
       ? await answerQuestion(text, lang, alsoHeard)
-      : { pokemon: null, kind: null, text: lang === 'nl' ? 'Geen vraag gehoord. Houd de knop ingedrukt en probeer opnieuw.' : 'I did not hear anything. Hold the button and ask again!' };
+      : { pokemon: null, kind: null, text: lang === 'nl' ? 'Geen naam gehoord. Houd de knop ingedrukt en zeg een Pokémon.' : 'I did not hear anything. Hold the button and say the name of a Pokémon!' };
     this._emit('answer', answer);
 
-    await this._speakAndSend(answer.say || answer.text, lang);
+    if (answer.slug && this.canSave()) await this._replySaved(answer, lang);
+    else await this._exclusive(() => this._speakAndSend(answer.say || answer.text, lang));
+  }
+
+  // Runs fn when no other Bluetooth exchange (answer, saving all) is busy
+  _exclusive(fn) {
+    const run = this._turn.then(fn, fn);
+    this._turn = run.catch(() => {});
+    return run;
+  }
+
+  // Folder on the ball for answers in this language and voice settings
+  saveFolder(lang = this.getLang(), fxValues = voiceFx(lang)) {
+    return `${lang}-${hash8(JSON.stringify([ANSWER_VERSION, this.getVoice(), fxValues]))}`;
+  }
+
+  // Every preset of both languages: { lang, id, fx, dir }
+  presetSets() {
+    return ['en', 'nl'].flatMap((lang) => VOICE_PRESETS[lang].map((p) => ({ lang, id: p.id, fx: p.fx, dir: this.saveFolder(lang, p.fx) })));
+  }
+
+  // Plays the saved answer, or makes it, saves it on the ball and plays it
+  async _replySaved(answer, lang) {
+    const file = `${this.saveFolder(lang)}/${answer.slug}.adp`;
+    const ask = () => this.ble.request({ cmd: 'pokedex_answer', ok: true, file }, (m) => m.t === 'dex' && m.file === file);
+    let pcm = null;
+    await this._exclusive(async () => {
+      this._emit('status', { state: 'sending' });
+      if ((await ask()).have) return;   // the ball plays it
+      pcm = await this._voice(answer.say, lang);
+      if (pcm.fellBack) return;          // robot voice: not saved, sent below
+      this._emit('status', { state: 'sending' });
+      await this.ble.transfer('dex', adpcmEncode(new AdpcmState(), pcm), { path: file });
+      await ask();
+      pcm = null;
+    });
+    if (pcm) await this._exclusive(() => this._send(pcm, false));
+  }
+
+  async _voice(text, lang) {
+    this._emit('status', { state: 'speaking' });
+    return speak(text, lang, this.getVoice(), (pct) => this._emit('status', { state: 'loadingVoice', pct }));
+  }
+
+  async _send(pcm, play) {
+    this._emit('status', { state: 'sending' });
+    await this.ble.transfer('file', adpcmEncode(new AdpcmState(), pcm), { path: 'answer.adp' });
+    await this.ble.command(play ? { cmd: 'pokedex_answer', ok: true, play: true } : { cmd: 'pokedex_answer', ok: true });
+  }
+
+  // The Pokémon (slugs) with an answer saved in folder dir
+  storedNames(dir = this.saveFolder()) {
+    return new Promise((resolve, reject) => {
+      const names = [];
+      let timer;
+      const done = (err) => { clearTimeout(timer); this.ble.removeEventListener('message', on); err ? reject(err) : resolve(names); };
+      const arm = () => { clearTimeout(timer); timer = setTimeout(() => done(new Error('timeout')), 8000); };
+      const on = (e) => {
+        const m = e.detail;
+        if (m.t !== 'dexlist' || m.dir !== dir) return;
+        if (m.names) names.push(...m.names.split(','));
+        if (m.more) arm(); else done();
+      };
+      this.ble.addEventListener('message', on);
+      arm();
+      this.ble.command({ cmd: 'dex_list', dir }).catch(done);
+    });
+  }
+
+  // How many answers each preset has on the ball:
+  // [{ lang, id, dir, stored: Set(slugs) }]
+  async presetCounts() {
+    const sets = this.presetSets();
+    for (const set of sets) set.stored = new Set(await this.storedNames(set.dir));
+    return sets;
+  }
+
+  // Asks PokéAPI for the current list of Pokémon and saves on the ball every
+  // answer that is missing, for every voice preset in both languages (new
+  // Pokémon, a new preset, or a first run). The plain voice is made once per
+  // Pokémon and language; each preset only adds its own effects.
+  // onProgress({ done, total, pokemon, sets, count }): total = answers to make
+  // now; sets = presetCounts() with their stored sets kept up to date.
+  // Stops when signal is aborted; a next run continues where it stopped.
+  // target (optional): where the answers go instead of the ball, see
+  // folderTarget(): { counts(sets) -> sets with .stored, write(set, slug, bytes) }
+  async updateAll(onProgress, signal, target = null) {
+    const species = await allSpecies(true);
+    const sets = target ? await target.counts(this.presetSets()) : await this.presetCounts();
+    const total = sets.reduce((n, set) => n + species.filter((s) => !set.stored.has(s)).length, 0);
+    let done = 0;
+    // Where the time goes (ms, summed over this run): look-up = PokéAPI data,
+    // voice = Piper (once per Pokémon + language), fx = preset effects +
+    // ADPCM, send = Bluetooth upload incl. the ball storing it
+    const stats = { look: 0, voice: 0, fx: 0, send: 0, bytes: 0, audioS: 0, start: performance.now() };
+    const report = (pokemon) => onProgress?.({ done, total, pokemon, sets, count: species.length, stats });
+    report();
+    const ms = (t) => performance.now() - t;
+    // Making answers and sending them overlap: while one is on its way to the
+    // ball, the next is already being made (each step waits on something else:
+    // the CPU for the voice, the Bluetooth link for sending)
+    const voice = this.getVoice();
+    const skipped = [];   // "Pikachu (NL)": the voice failed twice
+    const jobs = (async function* () {
+      for (const slug of species) {
+        for (const lang of ['en', 'nl']) {
+          const missing = sets.filter((set) => set.lang === lang && !set.stored.has(slug));
+          if (!missing.length) continue;
+          let t = performance.now();
+          const a = await answerFor(slug, lang);
+          stats.look += ms(t);
+          let first = true;
+          for (const set of missing) {
+            if (signal?.aborted) return;
+            t = performance.now();
+            let pcm = await speak(a.say, lang, voice, null, set.fx);
+            // The voice failed (robot fallback): try once more, then skip this
+            // Pokémon in this language (a next run tries it again)
+            if (pcm.fellBack) {
+              console.warn(`Pokémon list: voice failed for ${slug} (${lang}), trying again`);
+              await new Promise((r) => setTimeout(r, 2000));
+              pcm = await speak(a.say, lang, voice, null, set.fx);
+            }
+            // The first preset includes making the plain voice, the others reuse it
+            if (first) stats.voice += ms(t); else stats.fx += ms(t);
+            first = false;
+            if (pcm.fellBack) {
+              console.error(`Pokémon list: skipped ${slug} (${lang}): the voice failed twice. Text:`, a.say);
+              skipped.push(`${a.pokemon} (${lang.toUpperCase()})`);
+              if (skipped.length >= 20) throw new Error(lang === 'nl' ? 'De Pokédex-stem kon niet laden' : 'The Pokédex voice could not be loaded');
+              break;   // the other presets would fail the same way
+            }
+            t = performance.now();
+            const bytes = adpcmEncode(new AdpcmState(), pcm);
+            stats.fx += ms(t);
+            yield { set, slug, name: a.pokemon, bytes, audioS: pcm.length / 16000 };
+          }
+        }
+      }
+    })();
+    let next = jobs.next();
+    requireVoiceWorker(true);
+    try {
+      while (true) {
+        const r = await next;
+        if (r.done || signal?.aborted) break;
+        next = jobs.next();          // start on the next answer now
+        next.catch(() => {});        // its error (if any) comes at the next await
+        const { set, slug, name, bytes, audioS } = r.value;
+        report(name);
+        const t = performance.now();
+        if (target) await target.write(set, slug, bytes);
+        else await this._exclusive(() => this.ble.transfer('dex', bytes, { path: `${set.dir}/${slug}.adp`, signal }));
+        stats.send += ms(t);
+        stats.bytes += bytes.length;
+        stats.audioS += audioS;
+        set.stored.add(slug);
+        done++;
+        report(name);
+        if (done % 25 === 0) console.log('Pokémon list:', Pokedex.statsText(stats, done, total));
+      }
+    } finally {
+      requireVoiceWorker(false);
+      jobs.return().catch(() => {});
+    }
+    return { sets, count: species.length, added: done, stats, skipped };
+  }
+
+  // Answers written into a folder on this computer instead of sent to the ball
+  // (Chrome on a computer, showDirectoryPicker). root: the folder picked, best
+  // the ball's own SD card in USB drive mode; files go to dex/<folder>/<pokemon>.adp
+  // like on the ball. A file that is there is complete (Chrome writes a temp
+  // file and renames it when done), so a next run skips it.
+  static folderTarget(root) {
+    const dirs = new Map();
+    const dirOf = async (set) => {
+      if (!dirs.has(set.dir)) {
+        const dex = await root.getDirectoryHandle('dex', { create: true });
+        dirs.set(set.dir, await dex.getDirectoryHandle(set.dir, { create: true }));
+      }
+      return dirs.get(set.dir);
+    };
+    return {
+      async counts(sets) {
+        for (const set of sets) {
+          set.stored = new Set();
+          for await (const [name, h] of (await dirOf(set)).entries()) {
+            if (h.kind === 'file' && name.endsWith('.adp')) set.stored.add(name.slice(0, -4));
+          }
+        }
+        return sets;
+      },
+      async write(set, slug, bytes) {
+        const file = await (await dirOf(set)).getFileHandle(`${slug}.adp`, { create: true });
+        const w = await file.createWritable();
+        await w.write(bytes);
+        await w.close();
+      },
+    };
+  }
+
+  // "per answer: look-up 0.2 s · voice 1.5 s · effects 0.4 s · sending 3.1 s (41 KB/s, 128 KB) · 2 h 10 min left"
+  static statsText(st, done, total, lang = 'en') {
+    if (!done) return '';
+    const s = (v) => `${(v / done / 1000).toFixed(1)} s`;
+    const kb = st.bytes / 1024;
+    const rate = st.send ? kb / (st.send / 1000) : 0;
+    const left = ((performance.now() - st.start) / done) * (total - done) / 60000;
+    const h = Math.floor(left / 60), m = Math.round(left % 60);
+    const nl = lang === 'nl';
+    return (nl ? 'per antwoord: opzoeken ' : 'per answer: look-up ') + s(st.look)
+      + (nl ? ' · stem ' : ' · voice ') + s(st.voice)
+      + (nl ? ' · effecten ' : ' · effects ') + s(st.fx)
+      + (nl ? ' · versturen ' : ' · sending ') + s(st.send)
+      + ` (${rate.toFixed(0)} KB/s, ${(kb / done).toFixed(0)} KB, ${(st.audioS / done).toFixed(1)} s audio)`
+      + ` · ${h ? `${h} h ` : ''}${m} min ${nl ? 'te gaan' : 'left'}`;
+  }
+
+  // Removes every saved answer (all languages and voices) -> number of files
+  async clearSaved() {
+    const r = await this._exclusive(() => this.ble.request({ cmd: 'dex_clear' }, (m) => m.t === 'dex' && 'cleared' in m, 60000));
+    return r.cleared;
   }
 
   // play: the ball plays it right away (voice test), instead of only as the
   // answer the Pokédex game is waiting for
   async _speakAndSend(text, lang, play = false) {
-    this._emit('status', { state: 'speaking' });
-    const pcm = await speak(text, lang, this.getVoice(),
-      (pct) => this._emit('status', { state: 'loadingVoice', pct }));
-    const bytes = adpcmEncode(new AdpcmState(), pcm);
-
-    this._emit('status', { state: 'sending' });
-    await this.ble.transfer('file', bytes, { path: 'answer.adp' });
-    await this.ble.command(play ? { cmd: 'pokedex_answer', ok: true, play: true } : { cmd: 'pokedex_answer', ok: true });
+    await this._send(await this._voice(text, lang), play);
   }
 
   // Plays a sample sentence in the current voice on the ball (voice settings)
@@ -169,9 +410,9 @@ export class Pokedex extends EventTarget {
     if (this.busy) return;
     this.busy = true;
     try {
-      await this._speakAndSend(lang === 'nl'
+      await this._exclusive(() => this._speakAndSend(lang === 'nl'
         ? 'Pokédex actief. Piekatsjoe. Type: elektrisch. Lengte: 40 centimeter. Gewicht: 6 kilo. Evolueert in Raitsjoe.'
-        : 'Hello! I am the Pokédex. Pikachu, the Mouse Pokémon. It is an electric type Pokémon.', lang, true);
+        : 'Hello! I am the Pokédex. Pikachu, the Mouse Pokémon. It is an electric type Pokémon.', lang, true));
       this._emit('status', { state: 'idle' });
     } catch (e) {
       this._emit('error', { message: e.message || String(e) });   // stays visible under the button

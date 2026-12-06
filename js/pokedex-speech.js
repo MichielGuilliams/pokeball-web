@@ -80,7 +80,7 @@ function loadSpeaker() {
         window.module = { exports: {} };
         window.exports = window.module.exports;
         window.require = (name) => {
-          if (name === './ESpeak.js?v=ec0b22bd') return ESpeak;
+          if (name === './ESpeak.js?v=b9f28f8b') return ESpeak;
           throw new Error('meSpeak needs ' + name);
         };
         await loadScript(LIB_MESPEAK + 'src/index.js');
@@ -161,9 +161,73 @@ export async function preloadNaturalVoice(lang, onProgress, voice = 'natural') {
   await tts.download(id, (p) => { if (p.total) onProgress?.(Math.round((100 * p.loaded) / p.total)); });
 }
 
+// Piper runs in a worker (piper-worker.js) that is replaced every
+// WORKER_MAX_USES sentences and after an error: vits-web leaks memory on
+// every sentence, and onnxruntime crashes once it's full (after a few
+// hundred, e.g. while saving all answers). Where workers don't work, Piper
+// runs in the page as before.
+const WORKER_MAX_USES = 40;   // each sentence leaks ~63 MB (the model): full after ~60
+let worker = null, workerUses = 0, workerOk = false, workerBroken = false, nextJob = 1;
+const jobs = new Map();   // id -> { resolve, reject, onProgress }
+let noPageFallback = false;
+// Long runs (saving all answers) set this: no falling back to the page
+export function requireVoiceWorker(on) { noPageFallback = !!on; }
+
+function killWorker(reason = 'voice worker stopped') {
+  worker?.terminate();
+  worker = null;
+  workerUses = 0;
+  for (const j of jobs.values()) j.reject(new Error(reason));
+  jobs.clear();
+}
+
+// The page's import map (index.html), for the worker
+function pageImports() {
+  try { return JSON.parse(document.querySelector('script[type="importmap"]')?.textContent || '{}').imports || {}; } catch { return {}; }
+}
+
+function piperWorker() {
+  if (!worker) {
+    // The same "isolate" switch as the page, so the worker may use all cores too
+    const url = new URL('./piper-worker.js?v=b9f28f8b' + (self.crossOriginIsolated ? '?isolate' : ''), import.meta.url);
+    worker = new Worker(url, { type: 'module' });
+    worker.onmessage = (e) => {
+      const m = e.data, j = jobs.get(m.id);
+      if (!j) return;
+      if ('progress' in m) { j.onProgress?.(m.progress); return; }
+      jobs.delete(m.id);
+      if (m.error) j.reject(new Error(m.error));
+      else { workerOk = true; j.resolve(m.wav); }
+    };
+    worker.onerror = (e) => { e.preventDefault?.(); killWorker(e.message || 'voice worker failed'); };
+  }
+  return worker;
+}
+
 async function speakNatural(text, lang, onProgress, voice = 'natural') {
+  const voiceId = piperId(voice, lang);
+  if (typeof Worker !== 'undefined' && !workerBroken) {
+    if (workerUses >= WORKER_MAX_USES && !jobs.size) killWorker();
+    workerUses++;
+    try {
+      return await new Promise((resolve, reject) => {
+        const id = nextJob++;
+        jobs.set(id, { resolve, reject, onProgress });
+        piperWorker().postMessage({ id, lib: LIB_PIPER, imports: pageImports(), text, voiceId });
+      });
+    } catch (e) {
+      killWorker();   // the next sentence gets a fresh worker (with empty memory)
+      if (workerOk) throw e;
+      // Never worked here (no module workers?): use the page from now on.
+      // Not for long runs (saving all answers): in the page the leak fills
+      // the memory after a few hundred sentences.
+      console.warn('Voice worker not available, running the voice in the page:', e);
+      if (noPageFallback) throw new Error('voice worker failed: ' + e.message);
+      workerBroken = true;
+    }
+  }
   const tts = await loadPiper();
-  const blob = await tts.predict({ text, voiceId: piperId(voice, lang) },
+  const blob = await tts.predict({ text, voiceId },
     (p) => { if (p.total) onProgress?.(Math.round((100 * p.loaded) / p.total)); });
   return blob.arrayBuffer();
 }
@@ -213,6 +277,28 @@ export const VOICE_FX_DEFAULTS = {
   nl: { pitch: 1.22, speed: 1, robot: 0.5, metallic: 0.7 },
   en: { pitch: 1.06, speed: 1, robot: 0, metallic: 0.6 },
 };
+
+// Ready-made voices per language. "Update Pokémon list" saves the answers of
+// every preset on the ball, so switching between them stays instant. The
+// first one is the default (same values as VOICE_FX_DEFAULTS, so answers
+// saved before presets existed still count). Adding one here = another
+// ~100 MB on the SD card and another round of saving.
+export const VOICE_PRESETS = {
+  nl: [
+    { id: 'pokedex', fx: { ...VOICE_FX_DEFAULTS.nl } },
+    { id: 'robot', fx: { pitch: 1.0, speed: 0.95, robot: 1, metallic: 1 } },
+    { id: 'deep', fx: { pitch: 0.92, speed: 0.95, robot: 0.3, metallic: 0.5 } },
+  ],
+  en: [
+    { id: 'pokedex', fx: { ...VOICE_FX_DEFAULTS.en } },
+    { id: 'robot', fx: { pitch: 1.0, speed: 0.95, robot: 1, metallic: 1 } },
+    { id: 'deep', fx: { pitch: 0.92, speed: 0.95, robot: 0, metallic: 0.5 } },
+  ],
+};
+// The preset with exactly these values, or null (custom)
+export function presetOf(lang, values) {
+  return (VOICE_PRESETS[lang] || []).find((p) => Object.keys(p.fx).every((k) => Math.abs(Number(values?.[k]) - p.fx[k]) < 1e-6)) || null;
+}
 const fx = { nl: { ...VOICE_FX_DEFAULTS.nl }, en: { ...VOICE_FX_DEFAULTS.en } };
 export function setVoiceFx(lang, values) {
   const target = fx[lang];
@@ -222,6 +308,8 @@ export function setVoiceFx(lang, values) {
     if (Number.isFinite(v)) target[k] = v;
   }
 }
+// The current effect settings (part of the key of answers saved on the ball)
+export function voiceFx(lang) { return { ...(fx[lang] || fx.nl) }; }
 
 // In-place radix-2 FFT (re/im Float64Array, length power of two)
 function fft(re, im, inverse) {
@@ -285,8 +373,7 @@ function robotize(samples, rate, amount) {
 //  - keep the speech band (180 Hz - 6 kHz) instead of a narrow phone band
 //  - +6 dB presence around 3 kHz: consonants cut through on a small speaker
 //  - a very short metallic comb (2.2 ms): synthesized-device timbre
-function deviceEffect(samples, rate, lang = 'nl') {
-  const f = fx[lang] || fx.nl;
+function deviceEffect(samples, rate, lang = 'nl', f = fx[lang] || fx.nl) {
   const x = robotize(Float32Array.from(samples), rate, Math.min(1, Math.max(0, f.robot)));
   biquad(x, rate, 'highpass', 180);
   biquad(x, rate, 'lowpass', 6000);
@@ -369,10 +456,18 @@ function concat(a, b) {
 // Text -> Int16Array at 16 kHz.
 // voice: 'pokedex' (male Piper voice + device effect + beep), 'natural'
 // (female Piper voice) or 'robot' (meSpeak). A Piper voice that fails to load
-// falls back to the robot voice.
-export async function speak(text, lang, voice = 'pokedex', onProgress) {
+// falls back to the robot voice (the result then has .fellBack = true).
+// fxValues: effect settings to use instead of the current ones (presets).
+// The plain voice of the last few sentences is kept, so the same sentence
+// with other effects (every preset of a Pokémon) is made only once.
+const rawCache = new Map();   // `${voice}|${lang}|${text}` -> wav bytes
+export async function speak(text, lang, voice = 'pokedex', onProgress, fxValues = null) {
   let wav;
-  if (voice === 'natural' || voice === 'pokedex') {
+  let fellBack = false;
+  const key = `${voice}|${lang}|${text}`;
+  if (rawCache.has(key)) {
+    wav = rawCache.get(key);
+  } else if (voice === 'natural' || voice === 'pokedex') {
     try {
       // Some browsers (iPad) can hang instead of failing: give up after 30 s
       // without progress and use the robot voice
@@ -384,18 +479,25 @@ export async function speak(text, lang, voice = 'pokedex', onProgress) {
           .then(resolve, reject).finally(() => clearTimeout(timer));
       });
     } catch (e) {
+      killWorker('natural voice failed');   // stalled or crashed: start fresh next time
       console.warn('Natural voice failed, using the robot voice:', e);
       wav = await speakRobot(text, lang);
+      fellBack = true;
     }
   } else {
     wav = await speakRobot(text, lang);
   }
+  if (!fellBack && !rawCache.has(key)) {
+    rawCache.set(key, wav);
+    while (rawCache.size > 4) rawCache.delete(rawCache.keys().next().value);
+  }
+  const f = fxValues || fx[lang] || fx.nl;
   let { samples, rate } = parseWav(wav);
   if (voice === 'pokedex') {
     // Raise pitch + tempo a little by treating the voice as recorded faster;
     // the beep keeps its own pitch.
-    const voiceAt16k = resample(deviceEffect(samples, rate, lang), rate * Math.min(1.3, Math.max(0.9, (fx[lang] || fx.nl).pitch)), 16000);
-    const spoken = timeStretch(voiceAt16k, 16000, Math.min(1.5, Math.max(0.6, (fx[lang] || fx.nl).speed)));
+    const voiceAt16k = resample(deviceEffect(samples, rate, lang, f), rate * Math.min(1.3, Math.max(0.9, f.pitch)), 16000);
+    const spoken = timeStretch(voiceAt16k, 16000, Math.min(1.5, Math.max(0.6, f.speed)));
     samples = concat(resample(pokedexBeep(rate), rate, 16000), spoken);
     rate = 16000;
   }
@@ -405,6 +507,8 @@ export async function speak(text, lang, voice = 'pokedex', onProgress) {
   const gain = 0.85 / peak;   // loud and clear on the small speaker
   const pcm = new Int16Array(s16.length);
   for (let i = 0; i < s16.length; i++) pcm[i] = Math.max(-32768, Math.min(32767, Math.round(s16[i] * gain * 32767)));
+  // Robot voice instead of the chosen one: such an answer isn't saved on the ball
+  pcm.fellBack = fellBack;
   return pcm;
 }
 

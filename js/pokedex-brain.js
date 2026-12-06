@@ -579,12 +579,36 @@ export async function answerQuestion(text, lang, alsoHeard = []) {
       : 'I did not recognise a Pokémon. Say the name of a Pokémon and try again!';
     return { pokemon: null, kind: null, text: msg, say: msg };
   }
-  const p = await pokemonInfo(best.slug);
-  nameToSlug.set(p.name, best.slug);
-  const kind = questionKind(text);
-  let answer = await buildAnswer(p, kind, lang);
-  if (best.guess) answer = (lang === 'nl' ? 'Waarschijnlijk bedoeld: ' : `I think you mean ${p.name}. `) + answer;
-  return { pokemon: p.name, kind, heard: best.heard, text: answer, say: spokenText(answer, lang) };
+  // Names only: every Pokémon has one answer, so it can be saved on the ball
+  const a = await answerFor(best.slug, lang);
+  const shown = best.guess ? (lang === 'nl' ? 'Waarschijnlijk bedoeld: ' : `I think you mean ${a.pokemon}. `) + a.text : a.text;
+  return { ...a, heard: best.heard, guess: !!best.guess, text: shown };
+}
+
+// The Pokédex answer for one Pokémon (the same every time: saved on the ball)
+export async function answerFor(slug, lang) {
+  const p = await pokemonInfo(slug);
+  nameToSlug.set(p.name, slug);
+  const text = await buildAnswer(p, 'intro', lang);
+  return { pokemon: p.name, slug, kind: 'intro', text, say: spokenText(text, lang) };
+}
+
+// All Pokémon species (slugs, in Pokédex order). fresh: ask PokéAPI again
+// instead of using the copy stored in the browser (finds new Pokémon).
+export async function allSpecies(fresh = false) {
+  if (fresh) {
+    const url = API + 'pokemon-species?limit=2000';
+    const r = await fetch(url);   // fails: keep the stored list (error shown)
+    if (!r.ok) throw new Error(`PokéAPI ${r.status}`);
+    const names = (await r.json()).results.map((x) => x.name);
+    const old = await speciesList().catch(() => []);
+    if (names.length !== old.length || names.some((n, i) => n !== old[i])) {
+      remember(url, names);
+      candidates = null;   // rebuild the name list with the new ones
+    }
+    return names;
+  }
+  return speciesList();
 }
 
 // For tests in the console

@@ -1,11 +1,12 @@
-import { PokeballBLE } from './pokeball-ble.js?v=ec0b22bd';
-import { VoiceRecorder, playPcm } from './recorder.js?v=ec0b22bd';
-import { t, tErr, gameName, gameDesc, getLang, setLang, applyStatic } from './i18n.js?v=ec0b22bd';
-import { Pokedex } from './pokedex.js?v=ec0b22bd';
-import { matchGame } from './voice-games.js?v=ec0b22bd';
-import { setVoiceFx, VOICE_FX_DEFAULTS } from './pokedex-speech.js?v=ec0b22bd';
-import { FlightGame } from './flight.js?v=ec0b22bd';
-import { RunnerGame } from './runner.js?v=ec0b22bd';
+import { PokeballBLE } from './pokeball-ble.js?v=b9f28f8b';
+import { VoiceRecorder, playPcm } from './recorder.js?v=b9f28f8b';
+import { t, tErr, gameName, gameDesc, getLang, setLang, applyStatic } from './i18n.js?v=b9f28f8b';
+import { Pokedex } from './pokedex.js?v=b9f28f8b';
+import { allSpecies } from './pokedex-brain.js?v=b9f28f8b';
+import { matchGame } from './voice-games.js?v=b9f28f8b';
+import { setVoiceFx, VOICE_FX_DEFAULTS, VOICE_PRESETS, presetOf } from './pokedex-speech.js?v=b9f28f8b';
+import { FlightGame } from './flight.js?v=b9f28f8b';
+import { RunnerGame } from './runner.js?v=b9f28f8b';
 
 const $ = (s) => document.querySelector(s);
 const ble = new PokeballBLE();
@@ -127,6 +128,9 @@ ble.addEventListener('disconnected', () => {
   $('#sum-device').classList.remove('alert');
   renderMotion();
   renderTemp();
+  dex.sets = null; dex.failed = false;
+  renderDex();
+  renderUsb();
   renderConn();
 });
 
@@ -196,6 +200,7 @@ function handleMessage(m) {
     }
     case 'tracks':
       state.sd = m.sd;
+      renderDex();
       state.space = { freeMB: m.freeMB, totalMB: m.totalMB };
       state.tracks = new Array(m.count);
       if (m.count === 0) { renderTracks(); renderGames(); }
@@ -271,7 +276,35 @@ function renderInfo() {
   renderMotion();
   renderTemp();
   renderBattery();
+  renderUsb();
 }
+
+// USB drive (firmware 0.7.31+): the SD card shows up on a computer connected by USB
+let usbBusy = false;
+function renderUsb() {
+  const i = state.conn === 'connected' ? state.info : null;
+  const group = $('#usb-group');
+  group.hidden = !i || cmpVersion(i.fw, '0.7.31') < 0 || !(i.sd || i.usbDrive);
+  if (group.hidden) return;
+  const box = $('#usb-drive');
+  if (!usbBusy) box.checked = !!i.usbDrive;
+  box.disabled = usbBusy;
+  const key = usbBusy ? 'usb.s.busy' : !i.usbDrive ? 'usb.s.off' : i.usbPc ? 'usb.s.pc' : 'usb.s.waiting';
+  $('#usb-state').textContent = t(key);
+  $('#sum-usb').textContent = i.usbDrive ? (i.usbPc ? '💻' : '✓') : '';
+}
+$('#usb-drive').addEventListener('change', (e) => safe(async () => {
+  const on = e.target.checked;
+  if (!on && !confirm(t('usb.offConfirm'))) { e.target.checked = true; return; }
+  usbBusy = true;
+  renderUsb();
+  try {
+    await ble.command({ cmd: 'usb_drive', on });
+    if (!on) toast(t('usb.restarting'), 6000);
+  } finally {
+    setTimeout(() => { usbBusy = false; if (state.info) renderUsb(); }, on ? 1500 : 0);
+  }
+}));
 
 // Battery: header icon + line in the settings menu (only when the ball measures it)
 function renderBattery() {
@@ -1166,14 +1199,50 @@ try {
   else for (const l of ['nl', 'en']) Object.assign(voiceFx[l], saved[l] || {});
 } catch { /* blocked */ }
 let fxLang = getLang();
-const saveFx = () => { try { localStorage.setItem(FX_KEY, JSON.stringify(voiceFx)); } catch { /* blocked */ } };
+// Your own slider values ("Custom"), kept apart so trying a preset doesn't lose them
+const CUSTOM_KEY = 'pokeball-voice-custom';
+const customFx = { nl: { ...voiceFx.nl }, en: { ...voiceFx.en } };
+try {
+  const saved = JSON.parse(localStorage.getItem(CUSTOM_KEY) || '{}');
+  for (const l of ['nl', 'en']) Object.assign(customFx[l], saved[l] || {});
+} catch { /* blocked */ }
+const customOpen = { nl: !presetOf('nl', voiceFx.nl), en: !presetOf('en', voiceFx.en) };
+const saveFx = () => {
+  try {
+    localStorage.setItem(FX_KEY, JSON.stringify(voiceFx));
+    localStorage.setItem(CUSTOM_KEY, JSON.stringify(customFx));
+  } catch { /* blocked */ }
+};
 function renderFx() {
   for (const b of document.querySelectorAll('.fx-lang-btn')) b.classList.toggle('active', b.dataset.lang === fxLang);
   const v = voiceFx[fxLang];
+  const active = customOpen[fxLang] ? 'custom' : presetOf(fxLang, v)?.id || 'custom';
+  // Preset buttons: the voices whose answers are saved on the ball, + your own
+  const box = $('#fx-presets');
+  box.replaceChildren(...[...VOICE_PRESETS[fxLang].map((p) => p.id), 'custom'].map((id) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.textContent = t('voice.preset.' + id);
+    b.classList.toggle('active', id === active);
+    b.addEventListener('click', () => {
+      if (id === 'custom') {
+        customOpen[fxLang] = true;
+        voiceFx[fxLang] = { ...customFx[fxLang] };
+      } else {
+        customOpen[fxLang] = false;
+        voiceFx[fxLang] = { ...VOICE_PRESETS[fxLang].find((p) => p.id === id).fx };
+      }
+      saveFx();
+      renderFx();
+    });
+    return b;
+  }));
+  $('#fx-sliders').hidden = active !== 'custom';
   for (const k of Object.keys(v)) {
     $('#fx-' + k).value = v[k];
     $('#fx-' + k + '-val').textContent = k === 'pitch' || k === 'speed' ? `×${Number(v[k]).toFixed(2)}` : `${Math.round(v[k] * 100)}%`;
   }
+  $('#voice-saved').textContent = t(active === 'custom' ? 'voice.customHint' : 'voice.presetHint');
   for (const l of ['nl', 'en']) setVoiceFx(l, voiceFx[l]);
 }
 for (const b of document.querySelectorAll('.fx-lang-btn')) {
@@ -1182,19 +1251,18 @@ for (const b of document.querySelectorAll('.fx-lang-btn')) {
 for (const k of Object.keys(VOICE_FX_DEFAULTS.nl)) {
   $('#fx-' + k).addEventListener('input', (e) => {
     voiceFx[fxLang][k] = Number(e.target.value);
+    customFx[fxLang][k] = Number(e.target.value);
+    customOpen[fxLang] = true;
     saveFx();
     renderFx();
   });
 }
-$('#btn-voice-reset').addEventListener('click', () => {
-  voiceFx[fxLang] = { ...VOICE_FX_DEFAULTS[fxLang] };
-  saveFx();
-  renderFx();
-});
 renderFx();
 $('#btn-voice-test').addEventListener('click', () => safe(() => pokedex.demo(fxLang)));
 
-const pokedex = new Pokedex(ble, getLang, getVoice);
+// Pokédex answers saved on the ball's SD card (firmware 0.7.30+)
+const canSaveAnswers = () => !!state.sd && !!state.info && cmpVersion(state.info.fw, '0.7.30') >= 0;
+const pokedex = new Pokedex(ble, getLang, getVoice, canSaveAnswers);
 const pdx = { status: null, question: null, answer: null, preparing: false };   // shown in #sec-pokedex
 
 function renderPokedex() {
@@ -1247,6 +1315,166 @@ pokedex.addEventListener('command', (e) => safe(async () => {
   await ble.command({ cmd: 'start_game', game: g.id });
 }));
 pokedex.addEventListener('error', (e) => { pdx.status = { state: 'error', message: e.detail.message }; renderPokedex(); });
+
+// ------------------------------------------------------------ Pokémon list (saved answers)
+// Every Pokémon has one fixed Pokédex answer. "Update Pokémon list" asks
+// PokéAPI for the current list and makes + saves the answers the ball doesn't
+// have yet (all of them the first time, later only new Pokémon). Per language
+// and voice settings: changing the voice sliders starts a new set.
+const dex = { sets: null, count: null, run: null, msg: '', failed: false, loading: false };
+// dex.sets: [{ lang, id, stored: Set }] for every voice preset (pokedex.presetCounts())
+
+const presetName = (id) => t('voice.preset.' + id);
+function dexStored(set) {
+  return dex.species ? dex.species.filter((s) => set.stored.has(s)).length : set.stored.size;
+}
+
+function renderDex() {
+  const group = $('#dex-group');
+  group.hidden = !canSaveAnswers();
+  if (group.hidden) return;
+  // The section may already be open (remembered from last time) when the
+  // ball connects or its SD card appears: count now
+  if (group.open && !dex.run && !dex.loading && !dex.failed && !dex.sets) setTimeout(refreshDex, 0);
+  const r = dex.run;
+  const box = $('#dex-count');
+  box.replaceChildren();
+  if (!dex.sets) {
+    box.textContent = dex.failed ? '' : t('dex.counting');
+  } else {
+    // One line per language: "English: Pokédex 57 · Robot 0 · Deep 0 (of 1025)"
+    for (const lang of ['en', 'nl']) {
+      const parts = dex.sets.filter((x) => x.lang === lang).map((x) => `${presetName(x.id)} ${dexStored(x)}`);
+      const line = document.createElement('div');
+      line.textContent = t('dex.countLine', { lang: t('dex.lang.' + lang), list: parts.join(' · '), of: dex.count ?? '?' });
+      box.appendChild(line);
+    }
+  }
+  const all = dex.sets ? dex.sets.reduce((n, x) => n + dexStored(x), 0) : null;
+  const max = dex.sets && dex.count ? dex.sets.length * dex.count : null;
+  $('#sum-dex').textContent = all == null ? '' : max ? `${Math.floor((100 * all) / max)}%` : String(all);
+  $('#dex-progress').hidden = !r || !r.total;
+  if (r && r.total) { $('#dex-progress').max = r.total; $('#dex-progress').value = r.done; }
+  $('#dex-state').textContent = r
+    ? (r.total == null ? t('dex.checking') : t('dex.saving', { done: r.done, total: r.total, name: r.pokemon || '' }))
+    : dex.msg;
+  // Where the time goes (also after a run, until the next count)
+  $('#dex-stats').textContent = dex.stats ? Pokedex.statsText(dex.stats, dex.stats.n, dex.stats.total, getLang()) : '';
+  $('#btn-dex-update').hidden = !!r;
+  $('#btn-dex-stop').hidden = !r;
+  $('#btn-dex-clear').disabled = !!r;
+}
+
+// Reads how many answers the ball has for every preset
+async function refreshDex() {
+  if (!canSaveAnswers() || dex.run || dex.loading) { renderDex(); return; }
+  dex.failed = false;
+  if (!dex.sets) dex.msg = '';
+  dex.loading = true;
+  renderDex();
+  try {
+    const [sets, species] = await Promise.all([pokedex.presetCounts(), allSpecies().catch(() => null)]);
+    dex.sets = sets;
+    dex.species = species;
+    dex.count = species ? species.length : null;
+  } catch (e) {
+    console.error('Pokémon list: counting failed', e);
+    dex.failed = true;
+    dex.msg = t('pokedex.error', { msg: tErr(e.message || String(e)) });
+  } finally {
+    dex.loading = false;
+  }
+  renderDex();
+}
+
+$('#dex-group').addEventListener('toggle', () => { if ($('#dex-group').open) { dex.failed = false; refreshDex(); } });
+
+$('#btn-dex-update').addEventListener('click', async () => {
+  if (dex.run) return;
+  const abort = new AbortController();
+  dex.run = { abort, done: 0, total: null };
+  dex.msg = '';
+  renderDex();
+  try {
+    const res = await pokedex.updateAll((p) => {
+      Object.assign(dex.run, { done: p.done, total: p.total, pokemon: p.pokemon });
+      dex.stats = { ...p.stats, n: p.done, total: p.total };
+      dex.sets = p.sets;
+      dex.count = p.count;
+      renderDex();
+    }, abort.signal);
+    dex.sets = res.sets;
+    dex.count = res.count;
+    dex.species = await allSpecies().catch(() => dex.species);
+    dex.msg = (abort.signal.aborted ? t('dex.stopped')
+      : res.added ? t('dex.done', { n: res.added }) : t('dex.upToDate'))
+      + (res.skipped.length ? ' ' + t('dex.skipped', { list: res.skipped.join(', ') }) : '');
+  } catch (e) {
+    console.error(e);
+    dex.msg = abort.signal.aborted ? t('dex.stopped') : t('pokedex.error', { msg: tErr(e.message || String(e)) });
+  } finally {
+    dex.run = null;
+    renderDex();
+  }
+});
+$('#btn-dex-stop').addEventListener('click', () => dex.run?.abort.abort());
+
+// ------------------------------------------------------------ make answers on this computer (?debug)
+// Makes every preset's answers on this computer and writes them into a folder
+// (best: the ball's SD card in USB drive mode) instead of sending them over
+// Bluetooth. Fastest with ?debug&isolate on the local server (multi-core voice).
+const prep = { run: null, stats: null, msg: '' };
+function renderPrep() {
+  const group = $('#prep-group');
+  group.hidden = !DEBUG || !('showDirectoryPicker' in window);
+  if (group.hidden) return;
+  $('#prep-iso').textContent = t(window.crossOriginIsolated ? 'prep.isoOn' : 'prep.isoOff');
+  const r = prep.run;
+  $('#prep-progress').hidden = !r || !r.total;
+  if (r && r.total) { $('#prep-progress').max = r.total; $('#prep-progress').value = r.done; }
+  $('#prep-state').textContent = r
+    ? (r.total == null ? t('dex.checking') : t('prep.making', { done: r.done, total: r.total, name: r.pokemon || '' }))
+    : prep.msg;
+  $('#prep-stats').textContent = prep.stats ? Pokedex.statsText(prep.stats, prep.stats.n, prep.stats.total, getLang()) : '';
+  $('#sum-prep').textContent = r && r.total ? `${Math.floor((100 * r.done) / r.total)}%` : '';
+  $('#btn-prep').hidden = !!r;
+  $('#btn-prep-stop').hidden = !r;
+}
+$('#btn-prep').addEventListener('click', async () => {
+  if (prep.run || dex.run) return;
+  let root;
+  try { root = await window.showDirectoryPicker({ id: 'pokeball-dex', mode: 'readwrite' }); } catch { return; }   // cancelled
+  const abort = new AbortController();
+  prep.run = { abort, done: 0, total: null };
+  prep.msg = '';
+  renderPrep();
+  try {
+    const res = await pokedex.updateAll((p) => {
+      Object.assign(prep.run, { done: p.done, total: p.total, pokemon: p.pokemon });
+      prep.stats = { ...p.stats, n: p.done, total: p.total };
+      renderPrep();
+    }, abort.signal, Pokedex.folderTarget(root));
+    prep.msg = (abort.signal.aborted ? t('dex.stopped')
+      : res.added ? t('prep.done', { n: res.added, folder: root.name }) : t('dex.upToDate'))
+      + (res.skipped.length ? ' ' + t('dex.skipped', { list: res.skipped.join(', ') }) : '');
+  } catch (e) {
+    console.error(e);
+    prep.msg = abort.signal.aborted ? t('dex.stopped') : t('pokedex.error', { msg: tErr(e.message || String(e)) });
+  } finally {
+    prep.run = null;
+    renderPrep();
+    dex.sets = null;   // count again on the ball
+    renderDex();
+  }
+});
+$('#btn-prep-stop').addEventListener('click', () => prep.run?.abort.abort());
+$('#btn-dex-clear').addEventListener('click', () => safe(async () => {
+  if (dex.run || !confirm(t('dex.clearConfirm'))) return;
+  const n = await pokedex.clearSaved();
+  dex.msg = t('dex.cleared', { n });
+  dex.sets = null;
+  refreshDex();
+}));
 
 // Downloads speech recognition + the voice for the current language (once per
 // voice and language; later calls return at once). Also runs by itself when
@@ -1331,6 +1559,9 @@ function renderAll() {
   renderSaveBtn();
   renderNowPlaying();
   renderPokedex();
+  renderFx();
+  renderDex();
+  renderPrep();
   if (state.games.length && state.games.every(Boolean)) renderGames();
   if (state.players.every(Boolean)) renderPlayers();
   renderScores();

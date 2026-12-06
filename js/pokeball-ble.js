@@ -116,14 +116,22 @@ export class PokeballBLE extends EventTarget {
     });
   }
 
+  // Sends a command and waits for the first message pred(msg) accepts
+  async request(obj, pred, timeoutMs = 5000) {
+    const reply = this._waitFor((m) => (pred(m) ? true : undefined), timeoutMs);
+    try { await this.command(obj); } catch (e) { reply.catch(() => {}); throw e; }
+    return reply;
+  }
+
   _xferCtrl(obj) {
     const data = new TextEncoder().encode(JSON.stringify(obj));
     return this._enqueue(() => this.chars.xferCtrl.writeValueWithResponse(exact(data)));
   }
 
   /**
-   * Sends bytes to the ball. target: 'ota' (firmware), 'file' (path under /data)
-   * or 'music' (path = MP3 file name, stored on the SD card).
+   * Sends bytes to the ball. target: 'ota' (firmware), 'file' (path under /data),
+   * 'music' (path = MP3 file name, stored on the SD card) or 'dex' (a saved
+   * Pokédex answer on the SD card, path "<folder>/<pokemon>.adp").
    * onProgress(bytesStoredOnBall, totalBytes); signal: AbortSignal to cancel.
    *
    * Lanes (firmware >= 0.4.0, "lanes" in the ready message): packets of
