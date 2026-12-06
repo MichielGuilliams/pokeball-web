@@ -8,7 +8,13 @@
 const LIB_TRANSFORMERS = 'https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.8.1/dist/transformers.min.js';
 const LIB_MESPEAK = 'https://cdn.jsdelivr.net/npm/mespeak@2.0.2/';
 const LIB_PIPER = 'https://cdn.jsdelivr.net/npm/@diffusionstudio/vits-web@1.0.3/dist/vits-web.js';
-const WHISPER_MODEL = 'onnx-community/whisper-base';   // multilingual, ~80 MB once
+// Whisper (multilingual). With a graphics chip that the browser can use
+// (WebGPU, with 16-bit floats): whisper-small on it (~490 MB once; hears
+// Dutch-accented names much better: "For alligator." where base wrote "But I
+// like it.", and ~20x faster than small on the processor). Otherwise
+// whisper-base on the processor (~80 MB once).
+const WHISPER_GPU = { model: 'onnx-community/whisper-small', opts: { device: 'webgpu', dtype: { encoder_model: 'fp16', decoder_model_merged: 'fp16' } } };
+const WHISPER_CPU = { model: 'onnx-community/whisper-base', opts: {} };
 
 // Piper voice ids per voice style and language (see huggingface.co/rhasspy/piper-voices)
 export const PIPER_VOICES = {
@@ -23,21 +29,49 @@ function piperId(voice, lang) {
 
 let asrPromise = null;
 
+// For tests in the console: another Whisper model (e.g. 'onnx-community/whisper-small')
+let forcedListener = null;
+export function _useWhisperModel(model, opts = {}) { forcedListener = model ? { model, opts } : null; asrPromise = null; nameIndex = null; silence = null; }
+export let listenerInfo = '';   // which model runs where, e.g. "whisper-small (webgpu)"
+
+async function gpuUsable() {
+  try {
+    const a = navigator.gpu && await navigator.gpu.requestAdapter();
+    return !!a && a.features.has('shader-f16');
+  } catch { return false; }
+}
+
 // onProgress(percent 0..100) while the model downloads (first time only)
 export function loadListener(onProgress) {
   if (!asrPromise) {
     asrPromise = (async () => {
       const { pipeline } = await import(LIB_TRANSFORMERS);
-      const files = new Map();   // file -> [loaded, total]
-      return pipeline('automatic-speech-recognition', WHISPER_MODEL, {
-        progress_callback: (p) => {
-          if (p.status !== 'progress' || !p.total) return;
-          files.set(p.file, [p.loaded, p.total]);
-          let loaded = 0, total = 0;
-          for (const [l, t] of files.values()) { loaded += l; total += t; }
-          onProgress?.(Math.round((100 * loaded) / total));
-        },
-      });
+      const load = (w) => {
+        const files = new Map();   // file -> [loaded, total]
+        return pipeline('automatic-speech-recognition', w.model, {
+          ...w.opts,
+          progress_callback: (p) => {
+            if (p.status !== 'progress' || !p.total) return;
+            files.set(p.file, [p.loaded, p.total]);
+            let loaded = 0, total = 0;
+            for (const [l, t] of files.values()) { loaded += l; total += t; }
+            onProgress?.(Math.round((100 * loaded) / total));
+          },
+        });
+      };
+      let w = forcedListener || (await gpuUsable() ? WHISPER_GPU : WHISPER_CPU);
+      let asr;
+      try {
+        asr = await load(w);
+      } catch (e) {
+        if (w !== WHISPER_GPU) throw e;
+        console.warn('Pokédex: Whisper on the graphics chip failed, using the processor', e);
+        w = WHISPER_CPU;
+        asr = await load(w);
+      }
+      listenerInfo = `${w.model.split('/').pop()} (${w.opts.device || 'wasm'})`;
+      console.log('Pokédex: listening with ' + listenerInfo);
+      return asr;
     })();
     asrPromise.catch(() => { asrPromise = null; });   // allow a retry
   }
@@ -47,8 +81,184 @@ export function loadListener(onProgress) {
 // samples: Float32Array, 16 kHz mono. lang: 'nl' | 'en'
 export async function transcribe(samples, lang, onProgress) {
   const asr = await loadListener(onProgress);
-  const out = await asr(samples, { language: lang === 'nl' ? 'dutch' : 'english', task: 'transcribe' });
+  // Only a name or a game is said: stop after 24 tokens (Whisper sometimes
+  // repeats "Toe, Toe, Toe, ..." to its limit, seconds for nothing)
+  const out = await asr(samples, { language: lang === 'nl' ? 'dutch' : 'english', task: 'transcribe', max_new_tokens: 24 });
   return (out.text || '').trim();
+}
+
+// ------------------------------------------------------------ which Pokémon was said
+
+// Only a Pokémon name is said, so the recording is compared with the names
+// themselves (like DidierRLopes/pokedex-esp32). Whisper gives, for any name,
+// "how likely is it that this audio says 'Totodile'?":
+//   lp    = log-probability of the name's tokens + "the name ends here"
+//           (end of text or a punctuation mark, so "Mew" doesn't win on "Mewtwo")
+//   prior = the same for silence: how easily Whisper writes the name anyway
+//           (long names autocomplete: "Duraludon" after "Dur"); half of it is
+//           taken off: sound = lp - prior/2
+// The candidates come from two sides:
+//   text:  the names that sound like Whisper's transcripts (pokedex-brain.js
+//          rankPokemon, best first; candidates argument)
+//   sound: a beam search through the names token by token on sound alone
+//          (the BEAM best partial names per step), so a name is found even
+//          when both transcripts are nonsense ("Squirtle" -> "It's a good one."
+//          / "het goeie")
+//   score = sound - RANK_WEIGHT x place in the text ranking (MISS_RANK when
+//           the text side didn't have it)
+// Real recordings: scoring all 1025 names on sound alone found 3 out of 4;
+// the text side found 3 out of 4; together all 4.
+// Best first: [{ slug, text, lp, prior, sound, mean, rank, score }].
+// names: [{ slug, text, alts }] (all Pokémon; alts: other spellings, the best
+// one counts); candidates: slugs, best first.
+const PRIOR_WEIGHT = 0.5;
+const RANK_WEIGHT = 1;
+const tune = { MISS_RANK: 6, BEAM: 12 };   // export for tests in the console
+export const _recogniseTune = tune;
+let nameIndex = null;   // { prefix, endIds, bySlug, root, count } for this model + list
+let silence = null;     // decoder state for 1 s of silence (its results are kept)
+
+// The names as a tree of tokens: node { ids, kids: Map(token -> node), slugs }
+async function buildNameIndex(asr, names) {
+  const gc = asr.model.generation_config || {};
+  const tok = (text) => Array.from(asr.tokenizer.encode(text, { add_special_tokens: false }));
+  const prefix = [
+    gc.decoder_start_token_id ?? 50258,
+    gc.lang_to_id?.['<|en|>'] ?? 50259,
+    gc.task_to_id?.transcribe ?? 50359,
+    gc.no_timestamps_token_id ?? 50363,
+  ];
+  const eos = Array.isArray(gc.eos_token_id) ? gc.eos_token_id[0] : gc.eos_token_id ?? 50257;
+  const endIds = [eos, ...new Set(['.', '!', '?', ','].flatMap((p) => tok(p).slice(0, 1)))];
+  const bySlug = new Map();
+  const root = { ids: [], kids: new Map(), slugs: [] };
+  for (const n of names) {
+    // the written name and its sounds-like spellings ("Feraligatr", "Fer al ligator")
+    const spells = [...new Set([n.text, ...(n.alts || [])])].map((t) => tok(' ' + t));
+    bySlug.set(n.slug, { ...n, spells });
+    for (const ids of spells) {
+      let node = root;
+      for (const [i, t] of ids.entries()) {
+        if (!node.kids.has(t)) node.kids.set(t, { ids: ids.slice(0, i + 1), kids: new Map(), slugs: [] });
+        node = node.kids.get(t);
+      }
+      if (!node.slugs.includes(n.slug)) node.slugs.push(n.slug);
+    }
+  }
+  return { prefix, endIds, bySlug, root, count: names.length };
+}
+
+// Log-probabilities of the next token at position pos of decoder logits [1, L, V]
+function logProbsAt(logits, pos) {
+  const V = logits.dims[2], data = logits.data, off = pos * V;
+  let max = -Infinity;
+  for (let i = 0; i < V; i++) if (data[off + i] > max) max = data[off + i];
+  let sum = 0;
+  for (let i = 0; i < V; i++) sum += Math.exp(data[off + i] - max);
+  const lse = max + Math.log(sum);
+  return (id) => data[off + id] - lse;
+}
+
+// The recording through the encoder and the prefix through the decoder once.
+// at(node) then gives, after that part of a name: the log-probability of each
+// next token in the tree (kid) and of "the name ends here" (end). One decoder
+// pass (reusing the prefix cache) fills a node and all nodes above it.
+async function decoderState(asr, Tensor, samples) {
+  const { prefix, endIds, root } = nameIndex;
+  const { input_features } = await asr.processor(samples);
+  const { encoder_outputs } = await asr.model._prepare_encoder_decoder_kwargs_for_generation({
+    inputs_tensor: input_features, model_inputs: { input_features }, model_input_name: 'input_features',
+    generation_config: { guidance_scale: null },
+  });
+  const ids64 = (ids) => new Tensor('int64', BigInt64Array.from(ids, (v) => BigInt(v)), [1, ids.length]);
+  const prefixOut = await asr.model.forward({ encoder_outputs, decoder_input_ids: ids64(prefix) });
+  const cache = asr.model.getPastKeyValues(prefixOut, null);
+  const cacheTensors = new Set(Object.values(cache));
+  const stats = new Map();   // node -> { kid: Map(token -> lp), end }
+  const free = (t) => { if (t?.location === 'gpu-buffer') t.dispose(); };
+  const fill = (node, lp) => {
+    const v = endIds.map(lp);
+    const m = Math.max(...v);
+    stats.set(node, { kid: new Map([...node.kids.keys()].map((t) => [t, lp(t)])), end: m + Math.log(v.reduce((a, x) => a + Math.exp(x - m), 0)) });
+  };
+  fill(root, logProbsAt(prefixOut.logits, prefix.length - 1));
+  const get = async (node) => {
+    if (!stats.has(node)) {
+      const out = await asr.model.forward({ encoder_outputs, decoder_input_ids: ids64(node.ids), past_key_values: cache });
+      const { logits } = out;
+      // On the graphics chip (WebGPU) the new cache this pass returns stays in
+      // GPU memory until freed: free it (only the logits are used)
+      for (const [k, v] of Object.entries(out)) if (k.startsWith('present') && !cacheTensors.has(v)) free(v);
+      let n = root;
+      for (const [i, t] of node.ids.entries()) {
+        n = n.kids.get(t);
+        if (!stats.has(n)) fill(n, logProbsAt(logits, i));
+      }
+    }
+    return stats.get(node);
+  };
+  get.dispose = () => { for (const t of cacheTensors) free(t); free(encoder_outputs); };
+  return get;
+}
+
+export async function recogniseName(samples, names, candidates = []) {
+  const asr = await loadListener();
+  const { Tensor } = await import(LIB_TRANSFORMERS);
+  const key = names.length + ':' + names.reduce((a, n) => a + (n.alts?.length || 0), 0);
+  if (!nameIndex || nameIndex.key !== key) { nameIndex = { ...(await buildNameIndex(asr, names)), key }; silence = null; }
+  const { bySlug, root } = nameIndex;
+  const audio = await decoderState(asr, Tensor, samples);
+  try {
+    silence ??= decoderState(asr, Tensor, new Float32Array(16000));
+    const quiet = await silence;
+    const step = async (node, t) => [(await audio(node)).kid.get(t), (await quiet(node)).kid.get(t)];
+    const ends = async (node) => [(await audio(node)).end, (await quiet(node)).end];
+
+    // Sound side: beam search through the tree
+    const found = new Map();   // slug -> sound
+    let beam = [{ node: root, s: 0 }];
+    while (beam.length) {
+      const next = [];
+      for (const { node, s } of beam) {
+        if (node.slugs.length) {
+          const [a, q] = await ends(node);
+          for (const slug of node.slugs) found.set(slug, Math.max(found.get(slug) ?? -Infinity, s + a - PRIOR_WEIGHT * q));
+        }
+        for (const t of node.kids.keys()) {
+          const [a, q] = await step(node, t);
+          next.push({ node: node.kids.get(t), s: s + a - PRIOR_WEIGHT * q });
+        }
+      }
+      beam = next.sort((x, y) => y.s - x.s).slice(0, tune.BEAM);
+    }
+    const bySound = [...found.entries()].sort((x, y) => y[1] - x[1]).slice(0, tune.BEAM).map(([slug]) => slug);
+
+    // Both sides scored in full
+    const out = [];
+    for (const slug of new Set([...candidates, ...bySound])) {
+      const n = bySlug.get(slug);
+      if (!n) continue;
+      let best = null;   // the best-sounding spelling
+      for (const ids of n.spells) {
+        let node = root, lp = 0, prior = 0;
+        for (const t of ids) {
+          const [a, q] = await step(node, t);
+          lp += a; prior += q;
+          node = node.kids.get(t);
+        }
+        const [a, q] = await ends(node);
+        lp += a; prior += q;
+        const sound = lp - PRIOR_WEIGHT * prior;
+        if (!best || sound > best.sound) best = { lp, prior, sound, mean: lp / (ids.length + 1) };
+      }
+      const i = candidates.indexOf(slug);
+      const rank = i < 0 ? tune.MISS_RANK : i;
+      out.push({ slug, text: n.text, ...best, rank: i, soundRank: bySound.indexOf(slug), score: best.sound - RANK_WEIGHT * rank });
+    }
+    return out.sort((a, b) => b.score - a.score);
+  } finally {
+    audio.dispose();   // graphics memory (the silence state is kept)
+  }
 }
 
 // ------------------------------------------------------------ speaking
@@ -80,7 +290,7 @@ function loadSpeaker() {
         window.module = { exports: {} };
         window.exports = window.module.exports;
         window.require = (name) => {
-          if (name === './ESpeak.js?v=63850dc8') return ESpeak;
+          if (name === './ESpeak.js?v=87dd88f3') return ESpeak;
           throw new Error('meSpeak needs ' + name);
         };
         await loadScript(LIB_MESPEAK + 'src/index.js');
@@ -189,7 +399,7 @@ function pageImports() {
 function piperWorker() {
   if (!worker) {
     // The same "isolate" switch as the page, so the worker may use all cores too
-    const url = new URL('./piper-worker.js?v=63850dc8' + (self.crossOriginIsolated ? '?isolate' : ''), import.meta.url);
+    const url = new URL('./piper-worker.js?v=87dd88f3' + (self.crossOriginIsolated ? '?isolate' : ''), import.meta.url);
     worker = new Worker(url, { type: 'module' });
     worker.onmessage = (e) => {
       const m = e.data, j = jobs.get(m.id);

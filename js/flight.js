@@ -6,7 +6,7 @@
 // The sensor can sit in the ball at any angle, so the player shows once which
 // way is right (saved). Every game starts with "hold it comfortably and press":
 // that position is the middle.
-import { t, getLang } from './i18n.js?v=63850dc8';
+import { t, getLang } from './i18n.js?v=87dd88f3';
 
 const W = 360, H = 640;                 // game world; scaled to the screen
 const FULL_TILT = 22 * Math.PI / 180;   // this much tilt = full speed

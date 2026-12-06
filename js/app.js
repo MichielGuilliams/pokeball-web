@@ -1,12 +1,12 @@
-import { PokeballBLE } from './pokeball-ble.js?v=63850dc8';
-import { VoiceRecorder, playPcm } from './recorder.js?v=63850dc8';
-import { t, tErr, gameName, gameDesc, getLang, setLang, applyStatic } from './i18n.js?v=63850dc8';
-import { Pokedex } from './pokedex.js?v=63850dc8';
-import { allSpecies } from './pokedex-brain.js?v=63850dc8';
-import { matchGame } from './voice-games.js?v=63850dc8';
-import { setVoiceFx, VOICE_FX_DEFAULTS, VOICE_PRESETS, presetOf } from './pokedex-speech.js?v=63850dc8';
-import { FlightGame } from './flight.js?v=63850dc8';
-import { RunnerGame } from './runner.js?v=63850dc8';
+import { PokeballBLE } from './pokeball-ble.js?v=87dd88f3';
+import { VoiceRecorder, playPcm } from './recorder.js?v=87dd88f3';
+import { t, tErr, gameName, gameDesc, getLang, setLang, applyStatic } from './i18n.js?v=87dd88f3';
+import { Pokedex } from './pokedex.js?v=87dd88f3';
+import { allSpecies } from './pokedex-brain.js?v=87dd88f3';
+import { matchGame } from './voice-games.js?v=87dd88f3';
+import { setVoiceFx, VOICE_FX_DEFAULTS, VOICE_PRESETS, presetOf } from './pokedex-speech.js?v=87dd88f3';
+import { FlightGame } from './flight.js?v=87dd88f3';
+import { RunnerGame } from './runner.js?v=87dd88f3';
 
 const $ = (s) => document.querySelector(s);
 const ble = new PokeballBLE();
@@ -145,6 +145,8 @@ function handleMessage(m) {
       state.paused = !!m.paused;
       renderInfo();
       renderGames();
+      renderFx();     // texts depend on the firmware (ball adds the voice effects)
+      renderDex();
       checkFirmware();
       syncFlight();
       break;
@@ -1246,6 +1248,7 @@ function renderFx() {
     $('#fx-' + k + '-val').textContent = k === 'pitch' || k === 'speed' ? `×${Number(v[k]).toFixed(2)}` : `${Math.round(v[k] * 100)}%`;
   }
   $('#voice-saved').textContent = t(ballAddsFx() ? 'voice.ballHint' : active === 'custom' ? 'voice.customHint' : 'voice.presetHint');
+  $('#voice-hint').textContent = t(ballAddsFx() ? 'voice.hintBall' : 'voice.hint');
   for (const l of ['nl', 'en']) setVoiceFx(l, voiceFx[l]);
 }
 for (const b of document.querySelectorAll('.fx-lang-btn')) {
@@ -1267,6 +1270,9 @@ $('#btn-voice-test').addEventListener('click', () => safe(() => pokedex.demo(fxL
 const canSaveAnswers = () => !!state.sd && !!state.info && cmpVersion(state.info.fw, '0.7.30') >= 0;
 function ballAddsFx() { return !!state.info && cmpVersion(state.info.fw, '0.7.37') >= 0; }   // declared: renderFx() runs before this line
 const pokedex = new Pokedex(ble, getLang, getVoice, canSaveAnswers, ballAddsFx);
+// Only saved answers, never the voice model while playing: also while the
+// ball is a USB drive (its SD card is with the computer for a moment)
+pokedex.savedOnly = () => ballAddsFx() && (canSaveAnswers() || !!state.info?.usbDrive);
 const pdx = { status: null, question: null, answer: null, preparing: false };   // shown in #sec-pokedex
 
 function renderPokedex() {
@@ -1278,7 +1284,7 @@ function renderPokedex() {
   const statusText = !s ? ''
     // With the transfer mode, so a report tells which way it was sent
     : s.state === 'error' ? t('pokedex.error', { msg: tErr(s.message) + (ble.lastTransferMode ? ` [${ble.lastTransferMode}]` : '') })
-    : s.state === 'ready' ? t('pokedex.ready')
+    : s.state === 'ready' ? t(pokedex.voicePreloaded ? 'pokedex.ready' : 'pokedex.readyListen')
     : s.state === 'idle' ? '' : t('pokedex.s.' + s.state, { pct: s.pct ?? 0 });
   $('#pokedex-status').textContent = statusText;
   $('#voice-status').textContent = statusText;   // also visible in the ⚙ menu (voice test)
@@ -1304,6 +1310,69 @@ pokedex.addEventListener('question', (e) => {
   renderPokedex();
 });
 pokedex.addEventListener('answer', (e) => { pdx.answer = e.detail.text; renderPokedex(); });
+// Debug mode: the last recording exactly as the ball sent it, to check the
+// microphone (play it, download it as .wav, and its levels)
+let recUrl = null;
+function wavBlob(pcm, rate) {
+  const buf = new ArrayBuffer(44 + pcm.length * 2);
+  const v = new DataView(buf);
+  const str = (o, x) => { for (let i = 0; i < x.length; i++) v.setUint8(o + i, x.charCodeAt(i)); };
+  str(0, 'RIFF'); v.setUint32(4, 36 + pcm.length * 2, true); str(8, 'WAVE');
+  str(12, 'fmt '); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+  v.setUint32(24, rate, true); v.setUint32(28, rate * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true);
+  str(36, 'data'); v.setUint32(40, pcm.length * 2, true);
+  new Int16Array(buf, 44).set(pcm);
+  return new Blob([buf], { type: 'audio/wav' });
+}
+function recStats(pcm, rate) {
+  const db = (x) => (x > 0 ? 20 * Math.log10(x / 32768) : -99).toFixed(0);
+  let peak = 0, sum = 0, clipped = 0, dc = 0;
+  for (const x of pcm) { const a = Math.abs(x); if (a > peak) peak = a; sum += x * x; dc += x; if (a >= 32000) clipped++; }
+  // When the sound starts: first 10 ms block louder than -40 dBFS
+  const block = rate / 100;
+  let start = -1;
+  for (let i = 0; i + block <= pcm.length && start < 0; i += block) {
+    let e = 0;
+    for (let j = i; j < i + block; j++) e += pcm[j] * pcm[j];
+    if (Math.sqrt(e / block) > 328) start = i;
+  }
+  const n = pcm.length || 1;
+  return { secs: (pcm.length / rate).toFixed(2), peak: db(peak), rms: db(Math.sqrt(sum / n)), clipped, dc: Math.round(dc / n), startMs: start < 0 ? null : Math.round(start / rate * 1000) };
+}
+pokedex.addEventListener('recording', (e) => {
+  const box = $('#pokedex-rec');
+  if (!DEBUG) { box.hidden = true; return; }
+  const { pcm, rate, lostPackets, at, gainDb = 0 } = e.detail;
+  if (recUrl) URL.revokeObjectURL(recUrl);
+  recUrl = URL.createObjectURL(wavBlob(pcm, rate));
+  const s = recStats(pcm, rate);
+  const name = `pokeball-mic-${at.toISOString().replace(/[:.]/g, '-').slice(0, 19)}.wav`;
+  box.innerHTML = '';
+  const title = document.createElement('div');
+  title.textContent = `🎙 Last recording: ${s.secs} s, ${rate} Hz, made louder by +${gainDb.toFixed(0)} dB`;
+  const audio = document.createElement('audio');
+  audio.controls = true;
+  audio.src = recUrl;
+  const link = document.createElement('a');
+  link.href = recUrl;
+  link.download = name;
+  link.textContent = '⬇ Download (.wav)';
+  const info = document.createElement('div');
+  info.textContent = `After boosting: peak ${s.peak} dBFS · average ${s.rms} dBFS · sound starts after ${s.startMs ?? '–'} ms · DC ${s.dc}`;
+  box.append(title, audio, link, info);
+  const warns = [];
+  if (s.clipped) warns.push(`${s.clipped} clipped samples (too loud)`);
+  if (gainDb > 20) warns.push(`very quiet: the microphone peak was ${(-0.9 - gainDb).toFixed(0)} dBFS`);
+  if (s.startMs === 0) warns.push('sound from the very first ms: the start may be cut off');
+  if (lostPackets) warns.push(`${lostPackets} Bluetooth packets lost`);
+  if (warns.length) {
+    const w = document.createElement('div');
+    w.className = 'warn';
+    w.textContent = '⚠ ' + warns.join(' · ');
+    box.append(w);
+  }
+  box.hidden = false;
+});
 // Voice command from the ball (hold the button while no game runs + say a game)
 pokedex.addEventListener('command', (e) => safe(async () => {
   const text = e.detail.text || '';
@@ -1333,10 +1402,21 @@ function dexStored(set) {
   return dex.species ? dex.species.filter((s) => set.stored.has(s)).length : set.stored.size;
 }
 
+const prep = { run: null, stats: null, msg: '' };   // make answers on this computer
+// "Make answers on this computer" (below the list): Chrome on a computer,
+// while the ball is a USB drive (or always with ?debug)
+const prepVisible = () => 'showDirectoryPicker' in window && !!(DEBUG || state.info?.usbDrive || prep.run);
+
 function renderDex() {
   const group = $('#dex-group');
-  group.hidden = !canSaveAnswers();
-  if (group.hidden) return;
+  // In USB drive mode the computer has the SD card: no counting or saving
+  // over Bluetooth then, only making answers on the computer
+  const ball = canSaveAnswers();
+  group.hidden = !ball && !prepVisible();
+  $('#dex-ball').hidden = !ball;
+  $('#dex-hint').textContent = t(ballAddsFx() ? 'dex.hintBall' : 'dex.hint');
+  renderPrep();
+  if (group.hidden || !ball) return;
   // The section may already be open (remembered from last time) when the
   // ball connects or its SD card appears: count now
   if (group.open && !dex.run && !dex.loading && !dex.failed && !dex.sets) setTimeout(refreshDex, 0);
@@ -1357,7 +1437,7 @@ function renderDex() {
   }
   const all = dex.sets ? dex.sets.reduce((n, x) => n + dexStored(x), 0) : null;
   const max = dex.sets && dex.count ? dex.sets.length * dex.count : null;
-  $('#sum-dex').textContent = all == null ? '' : max ? `${Math.floor((100 * all) / max)}%` : String(all);
+  if (!prep.run) $('#sum-dex').textContent = all == null ? '' : max ? `${Math.floor((100 * all) / max)}%` : String(all);
   $('#dex-progress').hidden = !r || !r.total;
   if (r && r.total) { $('#dex-progress').max = r.total; $('#dex-progress').value = r.done; }
   $('#dex-state').textContent = r
@@ -1424,16 +1504,19 @@ $('#btn-dex-update').addEventListener('click', async () => {
 });
 $('#btn-dex-stop').addEventListener('click', () => dex.run?.abort.abort());
 
-// ------------------------------------------------------------ make answers on this computer (?debug)
+// ------------------------------------------------------------ make answers on this computer (USB drive mode or ?debug)
 // Makes every preset's answers on this computer and writes them into a folder
 // (best: the ball's SD card in USB drive mode) instead of sending them over
 // Bluetooth. Fastest with ?debug&isolate on the local server (multi-core voice).
-const prep = { run: null, stats: null, msg: '' };
 function renderPrep() {
-  const group = $('#prep-group');
-  group.hidden = !DEBUG || !('showDirectoryPicker' in window);
-  if (group.hidden) return;
-  $('#prep-iso').textContent = t(window.crossOriginIsolated ? 'prep.isoOn' : 'prep.isoOff');
+  const box = $('#prep-box');
+  box.hidden = !prepVisible();
+  if (box.hidden) return;
+  // Multi-core needs COOP/COEP headers (local server with ?isolate): the tip only in debug mode
+  const iso = $('#prep-iso');
+  iso.hidden = !window.crossOriginIsolated && !DEBUG;
+  iso.textContent = t(window.crossOriginIsolated ? 'prep.isoOn' : 'prep.isoOff');
+  $('#prep-hint').textContent = t(ballAddsFx() ? 'prep.hintBall' : 'prep.hint');
   const r = prep.run;
   $('#prep-progress').hidden = !r || !r.total;
   if (r && r.total) { $('#prep-progress').max = r.total; $('#prep-progress').value = r.done; }
@@ -1441,7 +1524,7 @@ function renderPrep() {
     ? (r.total == null ? t('dex.checking') : t('prep.making', { done: r.done, total: r.total, name: r.pokemon || '' }))
     : prep.msg;
   $('#prep-stats').textContent = prep.stats ? Pokedex.statsText(prep.stats, prep.stats.n, prep.stats.total, getLang()) : '';
-  $('#sum-prep').textContent = r && r.total ? `${Math.floor((100 * r.done) / r.total)}%` : '';
+  if (r && r.total) $('#sum-dex').textContent = `${Math.floor((100 * r.done) / r.total)}%`;
   $('#btn-prep').hidden = !!r;
   $('#btn-prep-stop').hidden = !r;
 }
@@ -1452,12 +1535,12 @@ $('#btn-prep').addEventListener('click', async () => {
   const abort = new AbortController();
   prep.run = { abort, done: 0, total: null };
   prep.msg = '';
-  renderPrep();
+  renderDex();
   try {
     const res = await pokedex.updateAll((p) => {
       Object.assign(prep.run, { done: p.done, total: p.total, pokemon: p.pokemon });
       prep.stats = { ...p.stats, n: p.done, total: p.total };
-      renderPrep();
+      renderDex();
     }, abort.signal, Pokedex.folderTarget(root));
     prep.msg = (abort.signal.aborted ? t('dex.stopped')
       : res.added ? t('prep.done', { n: res.added, folder: root.name }) : t('dex.upToDate'))
@@ -1467,7 +1550,7 @@ $('#btn-prep').addEventListener('click', async () => {
     prep.msg = abort.signal.aborted ? t('dex.stopped') : t('pokedex.error', { msg: tErr(e.message || String(e)) });
   } finally {
     prep.run = null;
-    renderPrep();
+    renderDex();
     dex.sets = null;   // count again on the ball
     renderDex();
   }
@@ -1566,7 +1649,6 @@ function renderAll() {
   renderPokedex();
   renderFx();
   renderDex();
-  renderPrep();
   if (state.games.length && state.games.every(Boolean)) renderGames();
   if (state.players.every(Boolean)) renderPlayers();
   renderScores();

@@ -7,7 +7,7 @@
   <meta name="theme-color" content="#e3350d">
   <link rel="icon" href="icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="icon-180.png">
-  <link rel="stylesheet" href="css/style.css?v=63850dc8">
+  <link rel="stylesheet" href="css/style.css?v=87dd88f3">
   <!-- The Piper voice library imports "onnxruntime-web" by name; this tells the browser where it is -->
   <script type="importmap">
     { "imports": { "onnxruntime-web": "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.18.0/dist/esm/ort.min.js" } }
@@ -129,6 +129,7 @@
       </form>
       <p id="pokedex-status" class="hint"></p>
       <div id="pokedex-log" class="pokedex-log"></div>
+      <div id="pokedex-rec" class="pokedex-rec" hidden></div>
     </section>
   </main>
 
@@ -209,13 +210,14 @@
           <button id="btn-voice-test" class="needs-conn" data-i18n="voice.test">Test on the ball</button>
         </div>
         <p id="voice-status" class="hint"></p>
-        <p class="hint" data-i18n="voice.hint"></p>
+        <p id="voice-hint" class="hint"></p>
       </div>
     </details>
 
     <details id="dex-group" class="card group" data-group="dex" hidden>
       <summary><span class="g-icon">📚</span><span class="g-title" data-i18n="dex.title">Pokémon list</span><span id="sum-dex" class="g-val"></span></summary>
       <div class="needs-conn">
+        <div id="dex-ball">
         <p id="dex-count"></p>
         <progress id="dex-progress" max="1" value="0" hidden></progress>
         <p id="dex-state" class="hint"></p>
@@ -225,7 +227,20 @@
           <button id="btn-dex-stop" data-i18n="dex.stop" hidden>Stop</button>
           <button id="btn-dex-clear" data-i18n="dex.clear">Remove saved answers</button>
         </div>
-        <p class="hint" data-i18n="dex.hint"></p>
+        <p id="dex-hint" class="hint"></p>
+        </div>
+        <div id="prep-box" hidden>
+          <h3 class="sub-title" data-i18n="prep.title">Make answers on this computer</h3>
+          <p id="prep-iso" class="hint"></p>
+          <progress id="prep-progress" max="1" value="0" hidden></progress>
+          <p id="prep-state" class="hint"></p>
+          <p id="prep-stats" class="hint"></p>
+          <div class="row">
+            <button id="btn-prep" data-i18n="prep.start">Choose folder and start…</button>
+            <button id="btn-prep-stop" data-i18n="dex.stop" hidden>Stop</button>
+          </div>
+          <p id="prep-hint" class="hint"></p>
+        </div>
       </div>
     </details>
 
@@ -236,21 +251,6 @@
           <option value="en">English</option>
           <option value="nl">Nederlands</option>
         </select>
-      </div>
-    </details>
-
-    <details id="prep-group" class="card group" data-group="prep" hidden>
-      <summary><span class="g-icon">🛠</span><span class="g-title" data-i18n="prep.title">Make answers on this computer</span><span id="sum-prep" class="g-val"></span></summary>
-      <div>
-        <p id="prep-iso" class="hint"></p>
-        <progress id="prep-progress" max="1" value="0" hidden></progress>
-        <p id="prep-state" class="hint"></p>
-        <p id="prep-stats" class="hint"></p>
-        <div class="row">
-          <button id="btn-prep" data-i18n="prep.start">Choose folder and start…</button>
-          <button id="btn-prep-stop" data-i18n="dex.stop" hidden>Stop</button>
-        </div>
-        <p class="hint" data-i18n="prep.hint"></p>
       </div>
     </details>
 
@@ -291,6 +291,6 @@
     </li>
   </template>
 
-  <script type="module" src="js/app.js?v=63850dc8"></script>
+  <script type="module" src="js/app.js?v=87dd88f3"></script>
 </body>
 </html>

@@ -13,9 +13,9 @@
 // Events (CustomEvent detail):
 //   'status'  { state: 'listening' | 'loading' (pct) | 'transcribing' | 'thinking' | 'speaking' | 'sending' | 'idle' }
 //   'question' { text }      'answer' { text, pokemon, kind }      'error' { message }
-import { AdpcmState, adpcmDecode, adpcmEncode } from './adpcm.js?v=63850dc8';
-import { allSpecies, answerFor, answerQuestion, loadPronunciations, spokenText } from './pokedex-brain.js?v=63850dc8';
-import { VOICE_PRESETS, requireVoiceWorker, loadListener, preloadNaturalVoice, preloadSpeaker, speak, transcribe, voiceFx } from './pokedex-speech.js?v=63850dc8';
+import { AdpcmState, adpcmDecode, adpcmEncode } from './adpcm.js?v=87dd88f3';
+import { allSpecies, answerFor, answerQuestion, loadPronunciations, notRecognised, rankPokemon, spokenText, writtenNames } from './pokedex-brain.js?v=87dd88f3';
+import { VOICE_PRESETS, requireVoiceWorker, loadListener, preloadNaturalVoice, preloadSpeaker, recogniseName, speak, transcribe, voiceFx } from './pokedex-speech.js?v=87dd88f3';
 
 // Raise when the answer text or the voice processing changes: saved answers
 // then go to a new folder (the old ones are no longer used)
@@ -53,11 +53,16 @@ export class Pokedex extends EventTarget {
 
   // Downloads the speech model and the voice ahead of the first question.
   // onProgress(percent) covers both downloads.
+  // Only playing saved answers (savedOnly()): the listening model only.
   async prepare(onProgress, lang = this.getLang()) {
     const part = [0, 0];
     const report = () => onProgress?.(Math.round((part[0] + part[1]) / 2));
     const v = this.getVoice();
-    const voice = v === 'natural' || v === 'pokedex'
+    // The voice model only for a connected ball that makes answers on the spot
+    // (no SD card / older firmware); otherwise it loads when really needed
+    this.voicePreloaded = this.ble.connected && !this.savedOnly();
+    const voice = !this.voicePreloaded ? Promise.resolve((part[1] = 100))
+      : v === 'natural' || v === 'pokedex'
       ? preloadNaturalVoice(lang, (p) => { part[1] = p; report(); }, v)
       : preloadSpeaker().then(() => { part[1] = 100; report(); });
     await Promise.all([loadListener((p) => { part[0] = p; report(); }), voice]);
@@ -65,7 +70,7 @@ export class Pokedex extends EventTarget {
 
   // prepare() once per voice + language; later calls reuse the same download
   ensurePrepared(onProgress, lang = this.getLang()) {
-    const key = `${this.getVoice()}:${lang}`;
+    const key = `${this.getVoice()}:${lang}:${this.ble.connected && !this.savedOnly()}`;
     this._prepared ??= new Map();
     if (!this._prepared.has(key)) {
       const p = this.prepare(onProgress, lang);
@@ -80,15 +85,17 @@ export class Pokedex extends EventTarget {
     if (type === MIC_START) {
       // payload: u16 rate, u8 purpose (0 = Pokédex question, 1 = game command)
       const purpose = payload.length >= 3 ? payload[2] : 0;
-      this.rec = { st: new AdpcmState(), chunks: [], nextSeq: (seq + 1) & 255, lost: false, purpose };
+      const rate = payload.length >= 2 ? payload[0] | (payload[1] << 8) : 16000;
+      this.rec = { st: new AdpcmState(), chunks: [], nextSeq: (seq + 1) & 255, lost: false, lostPackets: 0, purpose, rate };
       this._emit('status', { state: 'listening' });
     } else if (type === MIC_DATA && this.rec) {
-      if (seq !== this.rec.nextSeq) this.rec.lost = true;
+      if (seq !== this.rec.nextSeq) { this.rec.lost = true; this.rec.lostPackets += (seq - this.rec.nextSeq) & 255; }
       this.rec.nextSeq = (seq + 1) & 255;
       this.rec.chunks.push(adpcmDecode(this.rec.st, payload));
     } else if (type === MIC_END && this.rec) {
       const rec = this.rec;
       this.rec = null;
+      this._keepRecording(rec);
       if (rec.purpose === 1) this._command(rec);
       else this._process(rec);
     } else if (type === MIC_CANCEL) {
@@ -97,12 +104,31 @@ export class Pokedex extends EventTarget {
     }
   }
 
-  _samples(rec) {
+  // The recording without the button clicks: 0.25 s off the start and 0.1 s
+  // off the end (when there is enough left), then made louder. Also kept as lastRecording: exactly what goes
+  // to Whisper, before any processing ('recording' event; debug mode: play /
+  // download as .wav to check the microphone)
+  _keepRecording(rec) {
     const total = rec.chunks.reduce((a, c) => a + c.length, 0);
-    const samples = new Float32Array(total);
+    let pcm = new Int16Array(total);
     let o = 0;
-    for (const c of rec.chunks) { for (let i = 0; i < c.length; i++) samples[o + i] = c[i] / 32768; o += c.length; }
-    return samples;
+    for (const c of rec.chunks) { pcm.set(c, o); o += c.length; }
+    // the press click rings for ~0.25 s, the release click is shorter
+    const head = Math.round(rec.rate * 0.25), tail = Math.round(rec.rate * 0.1);
+    if (pcm.length > 2 * (head + tail)) pcm = pcm.slice(head, pcm.length - tail);
+    // Louder: the loudest point to 90 % (at most x30 = +30 dB, so silence
+    // doesn't turn into loud hiss)
+    let peak = 0;
+    for (const x of pcm) { const a = Math.abs(x); if (a > peak) peak = a; }
+    const gain = peak ? Math.min(0.9 * 32767 / peak, 30) : 1;
+    if (gain > 1) for (let i = 0; i < pcm.length; i++) pcm[i] = Math.max(-32768, Math.min(32767, Math.round(pcm[i] * gain)));
+    rec.pcm = pcm;
+    this.lastRecording = { pcm, rate: rec.rate, lostPackets: rec.lostPackets, purpose: rec.purpose, at: new Date(), gainDb: 20 * Math.log10(gain) };
+    this._emit('recording', this.lastRecording);
+  }
+
+  _samples(rec) {
+    return Float32Array.from(rec.pcm, (x) => x / 32768);
   }
 
   // Game command: "Hete Aardappel" -> 'command' event; the app starts the game
@@ -129,23 +155,25 @@ export class Pokedex extends EventTarget {
     const lang = this.getLang();
     try {
       if (rec.lost) console.warn('Pokédex: some audio packets were lost');
-      const total = rec.chunks.reduce((a, c) => a + c.length, 0);
-      const samples = new Float32Array(total);
-      let o = 0;
-      for (const c of rec.chunks) { for (let i = 0; i < c.length; i++) samples[o + i] = c[i] / 32768; o += c.length; }
+      const samples = this._samples(rec);
 
       this._emit('status', { state: 'transcribing' });
       const progress = (pct) => this._emit('status', { state: 'loading', pct });
-      // Only a name is asked for, and Pokémon names are English words: the
-      // English pass writes them best ("Pikachu", not "pikatsjoe"). Dutch: a
-      // Dutch pass only when that didn't find a Pokémon for sure.
+      // Only a name is asked for. Whisper writes it twice: in English (best
+      // for most names: "Pikachu", not "pikatsjoe") and in Dutch (a Dutch
+      // accent: "Tyranitar" became "I'm not going to die." in English but
+      // "De eranitor." in Dutch). The names that sound like either are the
+      // candidates; Whisper then compares the recording with those names
+      // (see _recognise). The old text matching is the fallback.
       const text = await transcribe(samples, 'en', progress);
-      let alsoHeard = [];
-      let answer = text ? await answerQuestion(text, lang) : null;
-      if (lang === 'nl' && (!answer?.slug || answer.guess)) {
-        alsoHeard = [await transcribe(samples, 'nl', progress)];
-        answer = await answerQuestion(text, lang, alsoHeard);
+      const alsoHeard = [await transcribe(samples, 'nl', progress)];
+      let answer = null;
+      try {
+        answer = await this._recognise(samples, [text, ...alsoHeard], lang);
+      } catch (e) {
+        console.warn('Pokédex: comparing with the names failed, matching the text instead', e);
       }
+      if (!answer && (text || alsoHeard[0])) answer = await answerQuestion(text, lang, alsoHeard);
       this._emit('question', { text, alsoHeard });
       await this._reply(text || alsoHeard[0], lang, alsoHeard, answer);
     } catch (e) {
@@ -156,6 +184,23 @@ export class Pokedex extends EventTarget {
       this.busy = false;
       this._emit('status', { state: 'idle' });
     }
+  }
+
+  // Which Pokémon the recording says: the best-sounding name, or a "not
+  // recognised" answer when even the best one is unlikely. Scores go to the
+  // console (and the debug log) to tune MIN_MEAN.
+  async _recognise(samples, heard, lang) {
+    const MIN_MEAN = -6;   // average log-probability per token of the chosen name (clear recordings: about -1.5)
+    const t0 = performance.now();
+    const text = heard.filter(Boolean).join(' | ');
+    const ranked = await recogniseName(samples, await writtenNames(), await rankPokemon(heard));
+    const best = ranked[0];
+    // score (mean per token, place on the text side / the sound side) for the best 5
+    const place = (i) => (i < 0 ? '-' : i + 1);
+    console.log(`Pokédex: heard "${text}" -> ${ranked.slice(0, 5).map((r) => `${r.text} ${r.score.toFixed(1)} (${r.mean.toFixed(2)}/token, text #${place(r.rank)}, sound #${place(r.soundRank)})`).join(', ')} (${Math.round(performance.now() - t0)} ms)`);
+    if (!best || best.mean < MIN_MEAN) return { ...notRecognised(heard[0] || text, lang), recognised: true };
+    const a = await answerFor(best.slug, lang);
+    return { ...a, heard: text, guess: false, recognised: true, scores: ranked.slice(0, 5) };
   }
 
   // Answers a typed question too (plays on the ball).
@@ -179,10 +224,35 @@ export class Pokedex extends EventTarget {
     answer ??= text
       ? await answerQuestion(text, lang, alsoHeard)
       : { pokemon: null, kind: null, text: lang === 'nl' ? 'Geen naam gehoord. Houd de knop ingedrukt en zeg een Pokémon.' : 'I did not hear anything. Hold the button and say the name of a Pokémon!' };
+    if (this.savedOnly()) { await this._replySavedOnly(answer, lang); return; }
     this._emit('answer', answer);
 
     if (answer.slug && this.canSave()) await this._replySaved(answer, lang);
     else await this._exclusive(() => this._speakAndSend(answer.say || answer.text, lang));
+  }
+
+  // Firmware 0.7.37+ with an SD card: the Pokédex only plays answers saved by
+  // "Update Pokémon list" and never loads the voice model while playing. A
+  // Pokémon that isn't saved (or no Pokémon heard) = "not found" on the ball.
+  // (app.js replaces this: also true while the ball is a USB drive)
+  savedOnly() { return this.canSave() && this.ballFx(); }
+
+  async _replySavedOnly(answer, lang) {
+    const nl = lang === 'nl';
+    let found = false;
+    if (answer.slug) {
+      const file = `${this.saveFolder(lang)}/${answer.slug}.adp`;
+      this._emit('status', { state: 'sending' });
+      const r = await this._exclusive(() => this.ble.request({ cmd: 'pokedex_answer', ok: true, file, fx: this._playFx(lang) }, (m) => m.t === 'dex' && m.file === file));
+      found = !!r.have;   // the ball plays it
+      if (!found) {
+        answer = { ...answer, text: nl
+          ? `${answer.pokemon} staat nog niet op de bal. Werk de Pokémonlijst bij (instellingen).`
+          : `${answer.pokemon} is not on the ball yet. Update the Pokémon list (settings).` };
+      }
+    }
+    this._emit('answer', answer);
+    if (!found) await this._exclusive(() => this.ble.command({ cmd: 'pokedex_answer', ok: false }));   // "not found" sound
   }
 
   // Runs fn when no other Bluetooth exchange (answer, saving all) is busy
@@ -265,7 +335,9 @@ export class Pokedex extends EventTarget {
   // [{ lang, id, dir, stored: Set(slugs) }]
   async presetCounts() {
     const sets = this.presetSets();
-    for (const set of sets) set.stored = new Set(await this.storedNames(set.dir));
+    // One retry: a message of the list can get lost (older firmware lost them often)
+    const names = (dir) => this.storedNames(dir).catch(() => this.storedNames(dir));
+    for (const set of sets) set.stored = new Set(await names(set.dir));
     return sets;
   }
 
@@ -430,6 +502,21 @@ export class Pokedex extends EventTarget {
     if (this.busy) return;
     this.busy = true;
     try {
+      if (this.savedOnly()) {
+        // Plays the saved answer of Pikachu with the current voice settings
+        // The ball adds the effects first (a moment), then says {"t":"voicefx","playing":true} (0.7.39+)
+        const file = `${this.saveFolder(lang)}/pikachu.adp`;
+        this._emit('status', { state: 'preparing' });
+        let playing = null;
+        const r = await this._exclusive(() => {
+          playing = this.ble._waitFor((m) => (m.t === 'voicefx' ? true : undefined), 20000).catch(() => {});   // listen before asking
+          return this.ble.request({ cmd: 'pokedex_answer', ok: true, play: true, file, fx: this._playFx(lang) }, (m) => m.t === 'dex' && m.file === file);
+        });
+        if (r.have) await playing;
+        if (!r.have) throw new Error(lang === 'nl' ? 'Pikachu staat nog niet op de bal: werk eerst de Pokémonlijst bij.' : 'Pikachu is not on the ball yet: update the Pokémon list first.');
+        this._emit('status', { state: 'idle' });
+        return;
+      }
       await loadPronunciations();
       await this._exclusive(() => this._speakAndSend(lang === 'nl'
         ? 'Pokédex actief. Piekatsjoe. Type: elektrisch. Lengte: 40 centimeter. Gewicht: 6 kilo. Evolueert in Raitsjoe.'

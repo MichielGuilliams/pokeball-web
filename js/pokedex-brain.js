@@ -112,7 +112,7 @@ function normalize(s) {
 function fold(s) {
   return s.replace(/tsj/g, 'ch').replace(/sj/g, 'sh').replace(/dzj/g, 'j').replace(/zj/g, 'j')
     .replace(/oe/g, 'u').replace(/ij/g, 'ai').replace(/ei/g, 'ai').replace(/ie/g, 'i').replace(/ee/g, 'i')
-    .replace(/ou/g, 'au').replace(/aa/g, 'a').replace(/oo/g, 'o').replace(/uu/g, 'u')
+    .replace(/ou/g, 'au').replace(/aa/g, 'a').replace(/oo/g, 'u').replace(/ew/g, 'u').replace(/uu/g, 'u')
     .replace(/ph/g, 'f').replace(/qu/g, 'kw').replace(/x/g, 'ks').replace(/ck/g, 'k').replace(/c(?=[eiy])/g, 's')
     .replace(/c/g, 'k').replace(/y/g, 'i').replace(/(.)\1+/g, '$1');
 }
@@ -138,6 +138,33 @@ function levenshtein(a, b) {
     const cur = [i];
     for (let j = 1; j <= n; j++) {
       cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    }
+    prev = cur;
+  }
+  return prev[n];
+}
+
+// Edit distance where sounds that are easily heard as each other cost less:
+// t/d, p/b, k/g, f/v, s/z, m/n (0.2), one vowel for another (0.5), a missing
+// or extra l, r (0.4) or vowel (0.5). "dododi" is then close to "totodile".
+const SOUND_GROUP = { t: 'd', d: 'd', p: 'b', b: 'b', k: 'g', g: 'g', f: 'v', v: 'v', s: 'z', z: 'z', m: 'n', n: 'n' };
+const isVowel = (ch) => 'aeiou'.includes(ch);
+function subCost(x, y) {
+  if (x === y) return 0;
+  if (isVowel(x) && isVowel(y)) return 0.5;
+  if (SOUND_GROUP[x] && SOUND_GROUP[x] === SOUND_GROUP[y]) return 0.2;
+  return 1;
+}
+const gapCost = (ch) => (ch === 'l' || ch === 'r' ? 0.4 : isVowel(ch) || ch === 'h' ? 0.5 : 1);   // "dile" heard as "die"
+function soundDistance(a, b) {
+  if (a === b) return 0;
+  const m = a.length, n = b.length;
+  let prev = [0];
+  for (let j = 1; j <= n; j++) prev[j] = prev[j - 1] + gapCost(b[j - 1]);
+  for (let i = 1; i <= m; i++) {
+    const cur = [prev[0] + gapCost(a[i - 1])];
+    for (let j = 1; j <= n; j++) {
+      cur[j] = Math.min(prev[j] + gapCost(a[i - 1]), cur[j - 1] + gapCost(b[j - 1]), prev[j - 1] + subCost(a[i - 1], b[j - 1]));
     }
     prev = cur;
   }
@@ -292,23 +319,29 @@ const STOPWORDS = new Set((
   'one three four five six seven eight nine ten weather today tomorrow time ' +
   'how what who where which why is a an the of in on and or he she it its that this tall big heavy ' +
   'weigh weighs color colour type kind live lives evolve evolves into become from tell me about can does do ' +
-  'please pokemon pokedex'
+  'please pokemon pokedex ' +
+  'thank thanks you bye like yes no okay ok so um uh'   // Whisper often hears "Thank you." in silence
 ).split(' '));
 
 let candidates = null;   // [{slug, id, f, sk}] names + aliases
 
 async function buildCandidates() {
   const names = await speciesList();
+  await loadPronunciations();
   const idOf = new Map(names.map((slug, i) => [slug, i + 1]));   // list is in Pokédex order
-  candidates = [];
+  const list = [];   // filled completely before it becomes the candidates
   const add = (slug, text) => {
     const f = fold(normalize(text).replace(/[ -]/g, ''));
-    if (f.length >= 2) candidates.push({ slug, id: idOf.get(slug) || 9999, f, sk: skeleton(f) });
+    if (f.length >= 2) list.push({ slug, id: idOf.get(slug) || 9999, f, sk: skeleton(f) });
   };
   for (const slug of names) add(slug, slug);
-  for (const [slug, list] of Object.entries(ALIASES)) {
-    if (idOf.has(slug)) for (const a of list) add(slug, a);
+  // How the name sounds, spelled in English ("Peeka-choo", "Bulba-sore"):
+  // the recogniser often writes a name it does not know that way
+  for (const slug of names) if (SAY_EN[slug]) add(slug, SAY_EN[slug]);
+  for (const [slug, aliases] of Object.entries(ALIASES)) {
+    if (idOf.has(slug)) for (const a of aliases) add(slug, a);
   }
+  candidates = list;
 }
 
 // Older Pokémon are what small kids ask about; newer ones need a closer match
@@ -320,18 +353,33 @@ async function findPokemon(text) {
   return (await findPokemonScored(text))?.slug || null;
 }
 
-async function findPokemonScored(text) {
+// What Whisper writes for silence or noise: never a Pokémon
+const HALLUCINATIONS = /^(thank you( (very much|so much|for watching))?|thanks( for watching)?|you|bye|okay|ok|so|um+|uh+|hmm+|music|applause|ondertiteling.*|bedankt( voor het kijken)?|dank je( wel)?|tot ziens)$/;
+
+// collect (optional Map slug -> best score): every candidate looked at, for rankPokemon()
+async function findPokemonScored(text, collect = null) {
   if (!candidates) await buildCandidates();
+  if (HALLUCINATIONS.test(normalize(text).trim())) return null;
   // Spoken forms of name parts: "mister mime" / "meneer mime" -> "mr mime"
   const words = normalize(text).split(' ').filter(Boolean)
     .map((w) => ({ mister: 'mr', meneer: 'mr', mijnheer: 'mr', junior: 'jr' }[w] || w));
+  // Words left out of a match count against it (only a name is said: "do do die"
+  // is Totodile, not Doduo + "die"); question words don't, unless everything is one
+  const allStop = words.every((w) => STOPWORDS.has(w));
+  const uncovered = (i, k) => words.filter((w, j) => (j < i || j >= i + k) && (allStop || !STOPWORDS.has(w))).length;
   let best = null;
   let guess = null;   // best "fairly close" well-known Pokémon, if nothing really matches
+  let near = null;    // closest of all (only a name is said): the last resort
   // Try single words and 2-3 joined words ("pika chu", "mister mime"), skipping question words
   for (let i = 0; i < words.length; i++) {
-    for (let k = 1; k <= 3 && i + k <= words.length; k++) {
+    for (let k = 1; k <= 4 && i + k <= words.length; k++) {   // up to 4 words: 'pick a chew', 'ra ta ta'
       const part = words.slice(i, i + k);
-      if (part.some((w) => STOPWORDS.has(w))) break;
+      // ("pick a chew": a one-letter word may sit inside a name)
+      // An ignored word alone is no name, but joined with others it can be part
+      // of one ("do do die" = Totodile, "pick a chew" = Pikachu)
+      if (part.every((w) => STOPWORDS.has(w)) && (k === 1 || part.every((w) => w.length > 3 || /^(the|a|an|i)$/.test(w)))) continue;
+      if (k === 1 && STOPWORDS.has(part[0])) continue;
+      if (part[part.length - 1].length === 1 && k > 1) continue;   // not ending on one letter: try one word more
       const gram = fold(part.join(''));
       if (gram.length < 2) continue;
       const gsk = skeleton(gram);
@@ -342,12 +390,17 @@ async function findPokemonScored(text) {
         }
         if (Math.abs(c.f.length - gram.length) > 4) continue;
         if (gram.length < 0.7 * c.f.length) continue;   // a short word is not a long name ("today" ≠ "totodile")
-        const dLetters = levenshtein(gram, c.f) / Math.max(c.f.length, gram.length);
+        const dLetters = soundDistance(gram, c.f) / Math.max(c.f.length, gram.length);
         const dSound = levenshtein(gsk, c.sk) / Math.max(c.sk.length, gsk.length, 1);
-        const score = Math.min(dLetters, 0.5 * dLetters + 0.5 * dSound) + popularityPenalty(c.id);
+        // More words heard as one name = a little more likely ("silly on" = Sylveon, not Seel)
+        const score = Math.min(dLetters, 0.5 * dLetters + 0.5 * dSound) + popularityPenalty(c.id) - 0.05 * (k - 1) + 0.1 * uncovered(i, k);
+        if (collect && !(collect.get(c.slug) <= score)) collect.set(c.slug, score);
         // Short names must match (almost) exactly; longer names may be off more
         const limit = c.f.length <= 4 ? (gsk === c.sk && dLetters <= 0.34 ? 0.34 : 0)
           : c.f.length <= 6 ? 0.25 : 0.38;
+        if (gram.length >= 5 && score <= 0.4 && dSound <= 0.34 && (!near || score < near.score)) {
+          near = { slug: c.slug, score, len: c.f.length, heard: part.join(' '), guess: true };
+        }
         if (score > limit) {
           // A guess needs a real word (5+ letters) that sounds clearly alike
           if (c.id <= 251 && gram.length >= 5 && score <= 0.45 && dSound <= 0.34 && (!guess || score < guess.score)) {
@@ -361,7 +414,7 @@ async function findPokemonScored(text) {
       }
     }
   }
-  return best || guess;
+  return best || guess || near;
 }
 
 // Question kinds and their keywords (normalized, Dutch + English)
@@ -630,9 +683,10 @@ export async function answerQuestion(text, lang, alsoHeard = []) {
     if (better) best = m;
   }
   if (!best) {
+    const heard = [text, ...alsoHeard].filter(Boolean).join(' / ');
     const msg = lang === 'nl'
-      ? 'Pokémon niet herkend. Zeg de naam en probeer opnieuw.'
-      : 'I did not recognise a Pokémon. Say the name of a Pokémon and try again!';
+      ? `Pokémon niet herkend (gehoord: "${heard}"). Zeg de naam en probeer opnieuw.`
+      : `I did not recognise a Pokémon (heard: "${heard}"). Say the name of a Pokémon and try again!`;
     return { pokemon: null, kind: null, text: msg, say: msg };
   }
   // Names only: every Pokémon has one answer, so it can be saved on the ball
@@ -669,4 +723,31 @@ export async function allSpecies(fresh = false) {
 }
 
 // For tests in the console
+// The n Pokémon whose names look most like what was heard (best first), for
+// the recogniser to compare the recording with (pokedex-speech.js)
+export async function rankPokemon(texts, n = 12) {
+  const all = new Map();
+  for (const t of texts) if (t && !HALLUCINATIONS.test(normalize(t).trim())) await findPokemonScored(t, all);
+  return [...all.entries()].sort((a, b) => a[1] - b[1]).slice(0, n).map(([slug]) => slug);
+}
+
+// Every Pokémon as the recogniser would write it: [{ slug, text }] ("Mr. Mime")
+const WRITTEN = {
+  'mr-mime': 'Mr. Mime', 'mime-jr': 'Mime Jr.', 'mr-rime': 'Mr. Rime', 'ho-oh': 'Ho-Oh', 'porygon-z': 'Porygon-Z',
+  'type-null': 'Type: Null', farfetchd: "Farfetch'd", sirfetchd: "Sirfetch'd", 'nidoran-f': 'Nidoran', 'nidoran-m': 'Nidoran',
+  flabebe: 'Flabébé', 'jangmo-o': 'Jangmo-o', 'hakamo-o': 'Hakamo-o', 'kommo-o': 'Kommo-o', 'chi-yu': 'Chi-Yu',
+  'ting-lu': 'Ting-Lu', 'chien-pao': 'Chien-Pao', 'wo-chien': 'Wo-Chien', porygon2: 'Porygon2',
+};
+export async function writtenNames() {
+  return (await speciesList()).map((slug) => ({ slug, text: WRITTEN[slug] || titleCase(slug) }));
+}
+
+// The answer when no Pokémon was recognised (heard: what the recogniser wrote)
+export function notRecognised(heard, lang) {
+  const msg = lang === 'nl'
+    ? `Pokémon niet herkend (gehoord: "${heard}"). Zeg de naam en probeer opnieuw.`
+    : `I did not recognise a Pokémon (heard: "${heard}"). Say the name of a Pokémon and try again!`;
+  return { pokemon: null, kind: null, text: msg, say: msg };
+}
+
 export const _internal = { normalize, fold, skeleton, findPokemon, findPokemonScored, questionKind, pokemonInfo, respellNl, spokenText };

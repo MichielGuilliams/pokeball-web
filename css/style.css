@@ -169,6 +169,9 @@ button.big { font-size: 1.1rem; padding: 14px 20px; flex: 1; }
 .pokedex-log p { margin: 0; padding: 8px 12px; border-radius: 12px; background: var(--bg); }
 .pokedex-log .q { font-weight: 600; }
 .pokedex-log .a { border-left: 4px solid var(--red); }
+.pokedex-rec { display: grid; gap: 6px; margin-top: 8px; padding: 8px 12px; border-radius: 12px; background: var(--bg); font-size: .9em; }
+.pokedex-rec audio { width: 100%; }
+.pokedex-rec .warn { color: var(--red); }
 
 .now-playing {
   padding: 10px 14px; border-radius: 12px; background: var(--bg);
@@ -349,3 +352,6 @@ footer { text-align: center; color: var(--muted); font-size: .85rem; padding: 8p
 .sec-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-bottom: 10px; }
 .sec-head h2 { margin: 0; }
 .sec-head button { padding: 6px 12px; font-size: .9rem; }
+
+/* A part inside a settings section (Pokémon list → make answers on this computer) */
+.sub-title { font-size: 1rem; margin: 1.2rem 0 0.3rem; padding-top: 0.9rem; border-top: 1px solid rgba(128, 128, 128, 0.3); }

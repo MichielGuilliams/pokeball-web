@@ -1,6 +1,6 @@
 {
-    "version":  "0.7.37",
+    "version":  "0.7.39",
     "file":  "pokeball.bin",
-    "notes":  "The ball adds the Pokedex voice effects itself: one saved voice per language",
+    "notes":  "Voice test shows when the ball is preparing the voice",
     "date":  "2026-12-06"
 }
