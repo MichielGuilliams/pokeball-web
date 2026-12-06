@@ -13,15 +13,15 @@
 // Events (CustomEvent detail):
 //   'status'  { state: 'listening' | 'loading' (pct) | 'transcribing' | 'thinking' | 'speaking' | 'sending' | 'idle' }
 //   'question' { text }      'answer' { text, pokemon, kind }      'error' { message }
-import { AdpcmState, adpcmDecode, adpcmEncode } from './adpcm.js?v=73aee549';
-import { allSpecies, answerFor, answerQuestion, spokenText } from './pokedex-brain.js?v=73aee549';
-import { VOICE_PRESETS, requireVoiceWorker, loadListener, preloadNaturalVoice, preloadSpeaker, speak, transcribe, voiceFx } from './pokedex-speech.js?v=73aee549';
+import { AdpcmState, adpcmDecode, adpcmEncode } from './adpcm.js?v=92783380';
+import { allSpecies, answerFor, answerQuestion, loadPronunciations, spokenText } from './pokedex-brain.js?v=92783380';
+import { VOICE_PRESETS, requireVoiceWorker, loadListener, preloadNaturalVoice, preloadSpeaker, speak, transcribe, voiceFx } from './pokedex-speech.js?v=92783380';
 
 // Raise when the answer text or the voice processing changes: saved answers
 // then go to a new folder (the old ones are no longer used)
 const ANSWER_VERSION = 1;
 // Same for the plain voices (ball adds the effects), per language
-const PLAIN_VERSION = { en: 2, nl: 1 };
+const PLAIN_VERSION = { en: 3, nl: 1 };   // en 3: pronunciation of all 1025 names
 
 // FNV-1a, 8 hex digits
 function hash8(s) {
@@ -280,6 +280,7 @@ export class Pokedex extends EventTarget {
   // folderTarget(): { counts(sets) -> sets with .stored, write(set, slug, bytes) }
   async updateAll(onProgress, signal, target = null) {
     const species = await allSpecies(true);
+    await loadPronunciations(true);   // newest name pronunciations (new Pokémon)
     const sets = target ? await target.counts(this.presetSets()) : await this.presetCounts();
     const total = sets.reduce((n, set) => n + species.filter((s) => !set.stored.has(s)).length, 0);
     let done = 0;
@@ -429,6 +430,7 @@ export class Pokedex extends EventTarget {
     if (this.busy) return;
     this.busy = true;
     try {
+      if (lang !== 'nl') await loadPronunciations();
       await this._exclusive(() => this._speakAndSend(lang === 'nl'
         ? 'Pokédex actief. Piekatsjoe. Type: elektrisch. Lengte: 40 centimeter. Gewicht: 6 kilo. Evolueert in Raitsjoe.'
         : spokenText('Hello! I am the Pokédex. Pikachu, the Mouse Pokémon. It is an electric type Pokémon.', 'en'), lang, true));

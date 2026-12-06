@@ -546,34 +546,20 @@ function respellNl(name) {
   }).join('');
 }
 
-// How the English voice (espeak rules) should say names it gets wrong:
-// spelled the way they sound. Others are read as written.
-const SAY_EN = {
-  pikachu: 'Peeka-choo', pichu: 'Pee-choo', raichu: 'Rye-choo',
-  charmander: 'Char-mander', charmeleon: 'Char-meelee-un', charizard: 'Chari-zard',
-  bulbasaur: 'Bulba-sore', ivysaur: 'Ivy-sore', venusaur: 'Veenu-sore',
-  squirtle: 'Skwirtle', wartortle: 'War-tortle', blastoise: 'Blass-toyss',
-  eevee: 'Ee-vee', vaporeon: 'Vay-poree-on', jolteon: 'Jolty-on', flareon: 'Flairy-on',
-  espeon: 'Espy-on', umbreon: 'Umbree-on', leafeon: 'Leafy-on', glaceon: 'Glacy-on', sylveon: 'Silvy-on',
-  jigglypuff: 'Jiggly-puff', snorlax: 'Snore-lax', mewtwo: 'Mew-two', psyduck: 'Sigh-duck',
-  meowth: 'Mee-owth', gengar: 'Geng-gar', gastly: 'Gast-lee', haunter: 'Hawnter', lucario: 'Loo-kario',
-  riolu: 'Ree-oh-loo', gyarados: 'Gyara-dose', magikarp: 'Madge-ee-karp', onix: 'Oh-nix', geodude: 'Jee-oh-dude',
-  vulpix: 'Vul-pix', togepi: 'Toe-geppy', lapras: 'Lap-rass', dragonite: 'Dragon-ite',
-  dratini: 'Dra-teeny', dragonair: 'Dragon-air', mimikyu: 'Mimmi-cue', piplup: 'Pip-lup', totodile: 'Toto-dile',
-  cyndaquil: 'Sinda-quill', chikorita: 'Chicko-reeta', caterpie: 'Cater-pee',
-  pidgey: 'Pidgee', rattata: 'Ra-tah-tah', clefairy: 'Cleff-airy', machop: 'Ma-chop',
-  magnemite: 'Magna-mite', cubone: 'Cue-bone', scyther: 'Sigh-ther', jynx: 'Jinx', porygon: 'Pory-gon',
-  articuno: 'Arti-coo-no', zapdos: 'Zap-dose', moltres: 'Mol-trayz', lugia: 'Loo-gee-uh', 'ho-oh': 'Hoe-oh',
-  celebi: 'Sele-bee', rayquaza: 'Ray-kwaza', kyogre: 'Kai-oh-ger', groudon: 'Grow-don', arceus: 'Ark-ee-us',
-  greninja: 'Gre-ninja', froakie: 'Fro-key', oshawott: 'Osha-wot', garchomp: 'Gar-chomp', pachirisu: 'Pachi-ree-soo',
-  mudkip: 'Mud-kip', torchic: 'Tor-chick', treecko: 'Tree-ko', rowlet: 'Rowl-et', popplio: 'Pop-lee-oh',
-  sobble: 'Sob-bel', scorbunny: 'Score-bunny', grookey: 'Groo-key', fuecoco: 'Fway-coco', sprigatito: 'Sprigga-teeto',
-  quaxly: 'Quacks-lee', 'mr-mime': 'Mister Mime', growlithe: 'Growl-ith', arcanine: 'Arka-nine', alakazam: 'Ala-ka-zam',
-  zubat: 'Zoo-bat', dugtrio: 'Dug-tree-oh', diglett: 'Dig-let', staryu: 'Star-you',
-  wobbuffet: 'Wob-buffet', azumarill: 'Azu-marill', togekiss: 'Toe-geh-kiss',
-  sudowoodo: 'Sue-doe-woo-doe', kangaskhan: 'Kangas-kahn', poliwag: 'Polly-wag', zorua: 'Zor-oo-ah',
-  bidoof: 'Bih-doof', pancham: 'Pan-chum',
-};
+// How the English voice (espeak rules) says every Pokémon name: spelled the
+// way it sounds, per species slug. Loaded from data/pokemon-say-en.json (all
+// 1025, add new ones there); loaded fresh at every "Update Pokémon list".
+const SAY_EN = {};
+let sayEnPromise = null;
+export function loadPronunciations(fresh = false) {
+  if (!sayEnPromise || fresh) {
+    sayEnPromise = fetch(new URL('../data/pokemon-say-en.json', import.meta.url), { cache: fresh ? 'no-cache' : 'default' })
+      .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`pronunciations: HTTP ${r.status}`))))
+      .then((j) => { Object.assign(SAY_EN, j.names || {}); })
+      .catch((e) => { console.warn(e); sayEnPromise = null; });   // names read as written; tried again next time
+  }
+  return sayEnPromise;
+}
 
 function sayName(name, lang) {
   const slug = nameToSlug.get(name) || normalize(name).replace(/ /g, '-');
@@ -622,6 +608,7 @@ export async function answerQuestion(text, lang, alsoHeard = []) {
 
 // The Pokédex answer for one Pokémon (the same every time: saved on the ball)
 export async function answerFor(slug, lang) {
+  if (lang !== 'nl') await loadPronunciations();
   const p = await pokemonInfo(slug);
   nameToSlug.set(p.name, slug);
   const text = await buildAnswer(p, 'intro', lang);
