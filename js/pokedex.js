@@ -13,9 +13,9 @@
 // Events (CustomEvent detail):
 //   'status'  { state: 'listening' | 'loading' (pct) | 'transcribing' | 'thinking' | 'speaking' | 'sending' | 'idle' }
 //   'question' { text }      'answer' { text, pokemon, kind }      'error' { message }
-import { AdpcmState, adpcmDecode, adpcmEncode } from './adpcm.js?v=d68878e5';
-import { allSpecies, answerFor, answerQuestion, loadPronunciations, notRecognised, rankPokemon, spokenText, writtenNames } from './pokedex-brain.js?v=d68878e5';
-import { VOICE_PRESETS, requireVoiceWorker, loadListener, preloadNaturalVoice, preloadSpeaker, recogniseName, speak, transcribe, voiceFx } from './pokedex-speech.js?v=d68878e5';
+import { AdpcmState, adpcmDecode, adpcmEncode } from './adpcm.js?v=6e8efe4d';
+import { allSpecies, answerFor, answerQuestion, loadPronunciations, notRecognised, rankPokemon, spokenText, writtenNames } from './pokedex-brain.js?v=6e8efe4d';
+import { VOICE_PRESETS, listenerInfo, requireVoiceWorker, loadListener, preloadNaturalVoice, preloadSpeaker, recogniseName, speak, transcribe, voiceFx } from './pokedex-speech.js?v=6e8efe4d';
 
 // Raise when the answer text or the voice processing changes: saved answers
 // then go to a new folder (the old ones are no longer used)
@@ -50,6 +50,9 @@ export class Pokedex extends EventTarget {
   }
 
   _emit(type, detail) { this.dispatchEvent(new CustomEvent(type, { detail })); }
+
+  // Which speech model listens, e.g. "whisper-small (webgpu)" ('' before it loaded)
+  get listener() { return listenerInfo; }
 
   // Downloads the speech model and the voice ahead of the first question.
   // onProgress(percent) covers both downloads.
@@ -165,8 +168,11 @@ export class Pokedex extends EventTarget {
       // "De eranitor." in Dutch). The names that sound like either are the
       // candidates; Whisper then compares the recording with those names
       // (see _recognise). The old text matching is the fallback.
+      const t0 = performance.now();
       const text = await transcribe(samples, 'en', progress);
+      const t1 = performance.now();
       const alsoHeard = [await transcribe(samples, 'nl', progress)];
+      const t2 = performance.now();
       let answer = null;
       try {
         answer = await this._recognise(samples, [text, ...alsoHeard], lang);
@@ -174,7 +180,11 @@ export class Pokedex extends EventTarget {
         console.warn('Pokédex: comparing with the names failed, matching the text instead', e);
       }
       if (!answer && (text || alsoHeard[0])) answer = await answerQuestion(text, lang, alsoHeard);
-      this._emit('question', { text, alsoHeard });
+      // How long each step took (debug mode shows it; seconds)
+      const sec = (ms) => Math.round(ms / 100) / 10;
+      const timing = { model: listenerInfo, en: sec(t1 - t0), nl: sec(t2 - t1), names: sec(performance.now() - t2), passes: answer?.passes };
+      console.log('Pokédex: timing', timing);
+      this._emit('question', { text, alsoHeard, timing });
       await this._reply(text || alsoHeard[0], lang, alsoHeard, answer);
     } catch (e) {
       console.error(e);
@@ -198,9 +208,9 @@ export class Pokedex extends EventTarget {
     // score (mean per token, place on the text side / the sound side) for the best 5
     const place = (i) => (i < 0 ? '-' : i + 1);
     console.log(`Pokédex: heard "${text}" -> ${ranked.slice(0, 5).map((r) => `${r.text} ${r.score.toFixed(1)} (${r.mean.toFixed(2)}/token, text #${place(r.rank)}, sound #${place(r.soundRank)})`).join(', ')} (${Math.round(performance.now() - t0)} ms)`);
-    if (!best || best.mean < MIN_MEAN) return { ...notRecognised(heard[0] || text, lang), recognised: true };
+    if (!best || best.mean < MIN_MEAN) return { ...notRecognised(heard[0] || text, lang), recognised: true, passes: ranked.passes };
     const a = await answerFor(best.slug, lang);
-    return { ...a, heard: text, guess: false, recognised: true, scores: ranked.slice(0, 5) };
+    return { ...a, heard: text, guess: false, recognised: true, scores: ranked.slice(0, 5), passes: ranked.passes };
   }
 
   // Answers a typed question too (plays on the ball).
@@ -209,7 +219,7 @@ export class Pokedex extends EventTarget {
     this.busy = true;
     try {
       this._emit('question', { text });
-      await this._reply(text, this.getLang());
+      await this._reply(text, this.getLang(), [], null, { play: true });
     } catch (e) {
       this._emit('error', { message: e.message || String(e) });
       throw e;
@@ -219,15 +229,17 @@ export class Pokedex extends EventTarget {
     }
   }
 
-  async _reply(text, lang, alsoHeard = [], answer = null) {
+  // play: say it now, also while the Pokédex game isn't waiting for an answer
+  // (a typed question: the ball only waits after a button recording)
+  async _reply(text, lang, alsoHeard = [], answer = null, { play = false } = {}) {
     this._emit('status', { state: 'thinking' });
     answer ??= text
       ? await answerQuestion(text, lang, alsoHeard)
       : { pokemon: null, kind: null, text: lang === 'nl' ? 'Geen naam gehoord. Houd de knop ingedrukt en zeg een Pokémon.' : 'I did not hear anything. Hold the button and say the name of a Pokémon!' };
-    if (this.savedOnly()) { await this._replySavedOnly(answer, lang); return; }
+    if (this.savedOnly()) { await this._replySavedOnly(answer, lang, play); return; }
     this._emit('answer', answer);
 
-    if (answer.slug && this.canSave()) await this._replySaved(answer, lang);
+    if (answer.slug && this.canSave()) await this._replySaved(answer, lang, play);
     else await this._exclusive(() => this._speakAndSend(answer.say || answer.text, lang));
   }
 
@@ -237,13 +249,13 @@ export class Pokedex extends EventTarget {
   // (app.js replaces this: also true while the ball is a USB drive)
   savedOnly() { return this.canSave() && this.ballFx(); }
 
-  async _replySavedOnly(answer, lang) {
+  async _replySavedOnly(answer, lang, play = false) {
     const nl = lang === 'nl';
     let found = false;
     if (answer.slug) {
       const file = `${this.saveFolder(lang)}/${answer.slug}.adp`;
       this._emit('status', { state: 'sending' });
-      const r = await this._exclusive(() => this.ble.request({ cmd: 'pokedex_answer', ok: true, file, fx: this._playFx(lang) }, (m) => m.t === 'dex' && m.file === file));
+      const r = await this._exclusive(() => this.ble.request({ cmd: 'pokedex_answer', ok: true, file, fx: this._playFx(lang), ...(play ? { play: true } : {}) }, (m) => m.t === 'dex' && m.file === file));
       found = !!r.have;   // the ball plays it
       if (!found) {
         answer = { ...answer, text: nl
@@ -282,10 +294,10 @@ export class Pokedex extends EventTarget {
   }
 
   // Plays the saved answer, or makes it, saves it on the ball and plays it
-  async _replySaved(answer, lang) {
+  async _replySaved(answer, lang, play = false) {
     const file = `${this.saveFolder(lang)}/${answer.slug}.adp`;
     const fx = this._playFx(lang);
-    const ask = () => this.ble.request({ cmd: 'pokedex_answer', ok: true, file, fx }, (m) => m.t === 'dex' && m.file === file);
+    const ask = () => this.ble.request({ cmd: 'pokedex_answer', ok: true, file, fx, ...(play ? { play: true } : {}) }, (m) => m.t === 'dex' && m.file === file);
     let pcm = null;
     await this._exclusive(async () => {
       this._emit('status', { state: 'sending' });

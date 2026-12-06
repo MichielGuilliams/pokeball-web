@@ -159,46 +159,107 @@ function logProbsAt(logits, pos) {
   return (id) => data[off + id] - lse;
 }
 
-// The recording through the encoder and the prefix through the decoder once.
-// at(node) then gives, after that part of a name: the log-probability of each
-// next token in the tree (kid) and of "the name ends here" (end). One decoder
-// pass (reusing the prefix cache) fills a node and all nodes above it.
-async function decoderState(asr, Tensor, samples) {
+// The recording through the encoder and the prefix through the decoder once
+// (when first needed). at(node) then gives, after that part of a name: the
+// log-probability of each next token in the tree (kid) and of "the name ends
+// here" (end). One decoder pass (reusing the prefix cache) fills a node and
+// all nodes above it. saved: results kept from before ({ "ids": [end, [[token, lp]...]] }).
+function decoderState(asr, Tensor, samples, saved = null) {
   const { prefix, endIds, root } = nameIndex;
-  const { input_features } = await asr.processor(samples);
-  const { encoder_outputs } = await asr.model._prepare_encoder_decoder_kwargs_for_generation({
-    inputs_tensor: input_features, model_inputs: { input_features }, model_input_name: 'input_features',
-    generation_config: { guidance_scale: null },
-  });
-  const ids64 = (ids) => new Tensor('int64', BigInt64Array.from(ids, (v) => BigInt(v)), [1, ids.length]);
-  const prefixOut = await asr.model.forward({ encoder_outputs, decoder_input_ids: ids64(prefix) });
-  const cache = asr.model.getPastKeyValues(prefixOut, null);
-  const cacheTensors = new Set(Object.values(cache));
   const stats = new Map();   // node -> { kid: Map(token -> lp), end }
   const free = (t) => { if (t?.location === 'gpu-buffer') t.dispose(); };
+  const ids64 = (ids) => new Tensor('int64', BigInt64Array.from(ids, (v) => BigInt(v)), [1, ids.length]);
   const fill = (node, lp) => {
     const v = endIds.map(lp);
     const m = Math.max(...v);
     stats.set(node, { kid: new Map([...node.kids.keys()].map((t) => [t, lp(t)])), end: m + Math.log(v.reduce((a, x) => a + Math.exp(x - m), 0)) });
   };
-  fill(root, logProbsAt(prefixOut.logits, prefix.length - 1));
+  for (const [key, [end, kids]] of Object.entries(saved || {})) {
+    let n = root;
+    for (const t of key ? key.split(',').map(Number) : []) n = n?.kids.get(t);
+    if (n && kids.length === n.kids.size && kids.every(([t]) => n.kids.has(t))) stats.set(n, { end, kid: new Map(kids) });
+  }
+  let ready = null;   // { encoder_outputs, cache, cacheTensors }
+  const init = async () => {
+    const { input_features } = await asr.processor(samples);
+    const { encoder_outputs } = await asr.model._prepare_encoder_decoder_kwargs_for_generation({
+      inputs_tensor: input_features, model_inputs: { input_features }, model_input_name: 'input_features',
+      generation_config: { guidance_scale: null },
+    });
+    const prefixOut = await asr.model.forward({ encoder_outputs, decoder_input_ids: ids64(prefix) });
+    get.passes++;
+    const cache = asr.model.getPastKeyValues(prefixOut, null);
+    if (!stats.has(root)) fill(root, logProbsAt(prefixOut.logits, prefix.length - 1));
+    return { encoder_outputs, cache, cacheTensors: new Set(Object.values(cache)) };
+  };
   const get = async (node) => {
     if (!stats.has(node)) {
-      const out = await asr.model.forward({ encoder_outputs, decoder_input_ids: ids64(node.ids), past_key_values: cache });
-      const { logits } = out;
-      // On the graphics chip (WebGPU) the new cache this pass returns stays in
-      // GPU memory until freed: free it (only the logits are used)
-      for (const [k, v] of Object.entries(out)) if (k.startsWith('present') && !cacheTensors.has(v)) free(v);
-      let n = root;
-      for (const [i, t] of node.ids.entries()) {
-        n = n.kids.get(t);
-        if (!stats.has(n)) fill(n, logProbsAt(logits, i));
+      ready ??= init();
+      const { encoder_outputs, cache, cacheTensors } = await ready;
+      if (!stats.has(node)) {
+        const out = await asr.model.forward({ encoder_outputs, decoder_input_ids: ids64(node.ids), past_key_values: cache });
+        get.passes++;
+        // On the graphics chip (WebGPU) the new cache this pass returns stays in
+        // GPU memory until freed: free it (only the logits are used)
+        for (const [k, v] of Object.entries(out)) if (k.startsWith('present') && !cacheTensors.has(v)) free(v);
+        let n = root;
+        for (const [i, t] of node.ids.entries()) {
+          n = n.kids.get(t);
+          if (!stats.has(n)) fill(n, logProbsAt(out.logits, i));
+        }
       }
     }
     return stats.get(node);
   };
-  get.dispose = () => { for (const t of cacheTensors) free(t); free(encoder_outputs); };
+  get.passes = 0;
+  get.save = () => Object.fromEntries([...stats].map(([n, st]) => [n.ids.join(','), [st.end, [...st.kid]]]));
+  get.dispose = async () => {
+    if (!ready) return;
+    const { encoder_outputs, cacheTensors } = await ready;
+    for (const t of cacheTensors) free(t);
+    free(encoder_outputs);
+  };
   return get;
+}
+
+// The silence results don't depend on the recording: computed for every name
+// once and shipped per model (data/whisper-silence-<model>.json, made with
+// _silenceAll() in the console), plus what this browser computed itself
+// (new Pokémon), kept in localStorage
+const silenceFile = () => `../data/whisper-silence-${listenerInfo.replace(/[^a-z0-9]+/gi, '-').replace(/-$/, '')}.json`;
+const silenceKey = () => `pokedex-silence:${listenerInfo}`;
+async function loadSilence() {
+  let shipped = {};
+  try {
+    const r = await fetch(new URL(silenceFile(), import.meta.url));
+    if (r.ok) shipped = await r.json();
+  } catch { /* computed while playing */ }
+  let own = {};
+  try { own = JSON.parse(localStorage.getItem(silenceKey()) || '{}'); } catch { /* none */ }
+  return { ...shipped, ...own };
+}
+function saveSilence(state, shipped) {
+  // only what the shipped file doesn't have
+  const own = Object.fromEntries(Object.entries(state.save()).filter(([k]) => !(k in shipped)));
+  try { localStorage.setItem(silenceKey(), JSON.stringify(own)); } catch { /* full: computed again next time */ }
+}
+
+// For the console: computes the silence results for every name and returns
+// them (JSON) to save as data/whisper-silence-<model>.json
+export async function _silenceAll() {
+  const asr = await loadListener();
+  const { Tensor } = await import(LIB_TRANSFORMERS);
+  const names = await (await import('./pokedex-brain.js?v=6e8efe4d')).writtenNames();
+  if (!nameIndex) nameIndex = { ...(await buildNameIndex(asr, names)), key: names.length + ':0' };
+  const quiet = decoderState(asr, Tensor, new Float32Array(16000));
+  const walk = async (node) => {
+    if (!node.kids.size) { await quiet(node); return; }
+    for (const kid of node.kids.values()) await walk(kid);
+    await quiet(node);
+  };
+  await walk(nameIndex.root);
+  await quiet.dispose();
+  return { file: silenceFile(), passes: quiet.passes, json: JSON.stringify(quiet.save()) };
 }
 
 export async function recogniseName(samples, names, candidates = []) {
@@ -207,10 +268,15 @@ export async function recogniseName(samples, names, candidates = []) {
   const key = names.length + ':' + names.reduce((a, n) => a + (n.alts?.length || 0), 0);
   if (!nameIndex || nameIndex.key !== key) { nameIndex = { ...(await buildNameIndex(asr, names)), key }; silence = null; }
   const { bySlug, root } = nameIndex;
-  const audio = await decoderState(asr, Tensor, samples);
+  const audio = decoderState(asr, Tensor, samples);
+  if (!silence) {
+    const shipped = await loadSilence();
+    silence = decoderState(asr, Tensor, new Float32Array(16000), shipped);
+    silence.shipped = shipped;
+  }
+  const quiet = silence;
+  const quietBefore = quiet.passes;
   try {
-    silence ??= decoderState(asr, Tensor, new Float32Array(16000));
-    const quiet = await silence;
     const step = async (node, t) => [(await audio(node)).kid.get(t), (await quiet(node)).kid.get(t)];
     const ends = async (node) => [(await audio(node)).end, (await quiet(node)).end];
 
@@ -255,7 +321,10 @@ export async function recogniseName(samples, names, candidates = []) {
       const rank = i < 0 ? tune.MISS_RANK : i;
       out.push({ slug, text: n.text, ...best, rank: i, soundRank: bySound.indexOf(slug), score: best.sound - RANK_WEIGHT * rank });
     }
-    return out.sort((a, b) => b.score - a.score);
+    const ranked = out.sort((a, b) => b.score - a.score);
+    ranked.passes = { audio: audio.passes, silence: quiet.passes - quietBefore };   // decoder passes (speed)
+    if (ranked.passes.silence) saveSilence(quiet, quiet.shipped);
+    return ranked;
   } finally {
     audio.dispose();   // graphics memory (the silence state is kept)
   }
@@ -290,7 +359,7 @@ function loadSpeaker() {
         window.module = { exports: {} };
         window.exports = window.module.exports;
         window.require = (name) => {
-          if (name === './ESpeak.js?v=d68878e5') return ESpeak;
+          if (name === './ESpeak.js?v=6e8efe4d') return ESpeak;
           throw new Error('meSpeak needs ' + name);
         };
         await loadScript(LIB_MESPEAK + 'src/index.js');
@@ -399,7 +468,7 @@ function pageImports() {
 function piperWorker() {
   if (!worker) {
     // The same "isolate" switch as the page, so the worker may use all cores too
-    const url = new URL('./piper-worker.js?v=d68878e5' + (self.crossOriginIsolated ? '?isolate' : ''), import.meta.url);
+    const url = new URL('./piper-worker.js?v=6e8efe4d' + (self.crossOriginIsolated ? '?isolate' : ''), import.meta.url);
     worker = new Worker(url, { type: 'module' });
     worker.onmessage = (e) => {
       const m = e.data, j = jobs.get(m.id);

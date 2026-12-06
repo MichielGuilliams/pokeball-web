@@ -169,6 +169,7 @@ button.big { font-size: 1.1rem; padding: 14px 20px; flex: 1; }
 .pokedex-log p { margin: 0; padding: 8px 12px; border-radius: 12px; background: var(--bg); }
 .pokedex-log .q { font-weight: 600; }
 .pokedex-log .a { border-left: 4px solid var(--red); }
+.pokedex-log .t { font-size: .85em; opacity: .75; }
 .pokedex-rec { display: grid; gap: 6px; margin-top: 8px; padding: 8px 12px; border-radius: 12px; background: var(--bg); font-size: .9em; }
 .pokedex-rec audio { width: 100%; }
 .pokedex-rec .warn { color: var(--red); }

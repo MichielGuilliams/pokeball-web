@@ -1,12 +1,12 @@
-import { PokeballBLE } from './pokeball-ble.js?v=d68878e5';
-import { VoiceRecorder, playPcm } from './recorder.js?v=d68878e5';
-import { t, tErr, gameName, gameDesc, getLang, setLang, applyStatic } from './i18n.js?v=d68878e5';
-import { Pokedex } from './pokedex.js?v=d68878e5';
-import { allSpecies } from './pokedex-brain.js?v=d68878e5';
-import { matchGame } from './voice-games.js?v=d68878e5';
-import { setVoiceFx, VOICE_FX_DEFAULTS, VOICE_PRESETS, presetOf } from './pokedex-speech.js?v=d68878e5';
-import { FlightGame } from './flight.js?v=d68878e5';
-import { RunnerGame } from './runner.js?v=d68878e5';
+import { PokeballBLE } from './pokeball-ble.js?v=6e8efe4d';
+import { VoiceRecorder, playPcm } from './recorder.js?v=6e8efe4d';
+import { t, tErr, gameName, gameDesc, getLang, setLang, applyStatic } from './i18n.js?v=6e8efe4d';
+import { Pokedex } from './pokedex.js?v=6e8efe4d';
+import { allSpecies } from './pokedex-brain.js?v=6e8efe4d';
+import { matchGame } from './voice-games.js?v=6e8efe4d';
+import { setVoiceFx, VOICE_FX_DEFAULTS, VOICE_PRESETS, presetOf } from './pokedex-speech.js?v=6e8efe4d';
+import { FlightGame } from './flight.js?v=6e8efe4d';
+import { RunnerGame } from './runner.js?v=6e8efe4d';
 
 const $ = (s) => document.querySelector(s);
 const ble = new PokeballBLE();
@@ -1292,13 +1292,19 @@ function renderPokedex() {
   // (?debug in the address)
   const log = $('#pokedex-log');
   log.innerHTML = '';
-  const lines = DEBUG ? [['q', pdx.question], ['a', pdx.answer]] : [['a', pdx.answer]];
+  const tm = pdx.timing;
+  const timing = tm && `⏱ EN ${tm.en} s · NL ${tm.nl} s · names ${tm.names} s${tm.passes ? ` (${tm.passes.audio} + ${tm.passes.silence} passes)` : ''}`;
+  // GPU acceleration: whisper-small on the graphics chip (WebGPU) or
+  // whisper-base on the processor
+  const li = pokedex.listener;
+  const gpu = li && (li.includes('webgpu') ? `🚀 GPU acceleration: on (${li})` : `🐢 GPU acceleration: off (${li})`);
+  const lines = DEBUG ? [['t', gpu], ['q', pdx.question], ['t', timing], ['a', pdx.answer]] : [['a', pdx.answer]];
   log.hidden = !lines.some(([, txt]) => txt);
   for (const [cls, txt] of lines) {
     if (!txt) continue;
     const p = document.createElement('p');
     p.className = cls;
-    p.textContent = (cls === 'q' ? '🧒 ' : '📕 ') + txt;
+    p.textContent = (cls === 'q' ? '🧒 ' : cls === 'a' ? '📕 ' : '') + txt;
     log.appendChild(p);
   }
 }
@@ -1308,6 +1314,7 @@ pokedex.addEventListener('question', (e) => {
   const extra = (e.detail.alsoHeard || []).filter((x) => x && x !== e.detail.text);
   pdx.question = (e.detail.text || '…') + (extra.length ? `  (${extra.join(' / ')})` : '');
   pdx.answer = null;
+  pdx.timing = e.detail.timing;
   renderPokedex();
 });
 pokedex.addEventListener('answer', (e) => { pdx.answer = e.detail.text; renderPokedex(); });
@@ -1380,6 +1387,7 @@ pokedex.addEventListener('command', (e) => safe(async () => {
   const id = matchGame(text, state.games, getLang(), gameName);
   const g = state.games.find((x) => x && x.id === id);
   pdx.question = '🎮 ' + (text || '…');
+  pdx.timing = null;
   pdx.answer = g ? gameName(g) : '—';
   renderPokedex();
   if (!g || (g.imu && state.info && !state.info.imu)) {
