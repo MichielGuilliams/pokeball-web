@@ -1,12 +1,12 @@
-import { PokeballBLE } from './pokeball-ble.js?v=87dd88f3';
-import { VoiceRecorder, playPcm } from './recorder.js?v=87dd88f3';
-import { t, tErr, gameName, gameDesc, getLang, setLang, applyStatic } from './i18n.js?v=87dd88f3';
-import { Pokedex } from './pokedex.js?v=87dd88f3';
-import { allSpecies } from './pokedex-brain.js?v=87dd88f3';
-import { matchGame } from './voice-games.js?v=87dd88f3';
-import { setVoiceFx, VOICE_FX_DEFAULTS, VOICE_PRESETS, presetOf } from './pokedex-speech.js?v=87dd88f3';
-import { FlightGame } from './flight.js?v=87dd88f3';
-import { RunnerGame } from './runner.js?v=87dd88f3';
+import { PokeballBLE } from './pokeball-ble.js?v=d68878e5';
+import { VoiceRecorder, playPcm } from './recorder.js?v=d68878e5';
+import { t, tErr, gameName, gameDesc, getLang, setLang, applyStatic } from './i18n.js?v=d68878e5';
+import { Pokedex } from './pokedex.js?v=d68878e5';
+import { allSpecies } from './pokedex-brain.js?v=d68878e5';
+import { matchGame } from './voice-games.js?v=d68878e5';
+import { setVoiceFx, VOICE_FX_DEFAULTS, VOICE_PRESETS, presetOf } from './pokedex-speech.js?v=d68878e5';
+import { FlightGame } from './flight.js?v=d68878e5';
+import { RunnerGame } from './runner.js?v=d68878e5';
 
 const $ = (s) => document.querySelector(s);
 const ble = new PokeballBLE();
@@ -1288,12 +1288,13 @@ function renderPokedex() {
     : s.state === 'idle' ? '' : t('pokedex.s.' + s.state, { pct: s.pct ?? 0 });
   $('#pokedex-status').textContent = statusText;
   $('#voice-status').textContent = statusText;   // also visible in the ⚙ menu (voice test)
-  // What was heard and the answer text: only in debug mode (?debug in the address)
+  // The answer the ball says: always. What was heard: only in debug mode
+  // (?debug in the address)
   const log = $('#pokedex-log');
   log.innerHTML = '';
-  log.hidden = !DEBUG;
-  if (!DEBUG) return;
-  for (const [cls, txt] of [['q', pdx.question], ['a', pdx.answer]]) {
+  const lines = DEBUG ? [['q', pdx.question], ['a', pdx.answer]] : [['a', pdx.answer]];
+  log.hidden = !lines.some(([, txt]) => txt);
+  for (const [cls, txt] of lines) {
     if (!txt) continue;
     const p = document.createElement('p');
     p.className = cls;
