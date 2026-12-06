@@ -4,20 +4,24 @@
 //
 // Names only: every Pokémon has one fixed answer, so with an SD card (firmware
 // 0.7.30+) answers are saved on the ball, in a folder per language + voice
-// settings ("nl-1a2b3c4d/pikachu.adp"). The website asks the ball first
+// settings ("nl-1a2b3c4d/pikachu.adp"). Firmware 0.7.37+ adds the voice
+// effects itself: then one plain voice per language is saved and the effects
+// to use go along with every play ({"fx":{pitch,speed,robot,metallic}}). The website asks the ball first
 // ({"cmd":"pokedex_answer","ok":true,"file":...}); only a missing answer is
 // spoken and uploaded (target "dex"). updateAll() saves every Pokémon at once.
 //
 // Events (CustomEvent detail):
 //   'status'  { state: 'listening' | 'loading' (pct) | 'transcribing' | 'thinking' | 'speaking' | 'sending' | 'idle' }
 //   'question' { text }      'answer' { text, pokemon, kind }      'error' { message }
-import { AdpcmState, adpcmDecode, adpcmEncode } from './adpcm.js?v=b9f28f8b';
-import { allSpecies, answerFor, answerQuestion } from './pokedex-brain.js?v=b9f28f8b';
-import { VOICE_PRESETS, requireVoiceWorker, loadListener, preloadNaturalVoice, preloadSpeaker, speak, transcribe, voiceFx } from './pokedex-speech.js?v=b9f28f8b';
+import { AdpcmState, adpcmDecode, adpcmEncode } from './adpcm.js?v=c7eac460';
+import { allSpecies, answerFor, answerQuestion } from './pokedex-brain.js?v=c7eac460';
+import { VOICE_PRESETS, requireVoiceWorker, loadListener, preloadNaturalVoice, preloadSpeaker, speak, transcribe, voiceFx } from './pokedex-speech.js?v=c7eac460';
 
 // Raise when the answer text or the voice processing changes: saved answers
 // then go to a new folder (the old ones are no longer used)
 const ANSWER_VERSION = 1;
+// Same for the plain voices (ball adds the effects), per language
+const PLAIN_VERSION = { en: 2, nl: 1 };
 
 // FNV-1a, 8 hex digits
 function hash8(s) {
@@ -31,8 +35,10 @@ const MIC_START = 1, MIC_DATA = 2, MIC_END = 3, MIC_CANCEL = 4;
 export class Pokedex extends EventTarget {
   // getVoice() -> 'pokedex' | 'natural' | 'robot'
   // canSave() -> true when the ball can keep answers (SD card, firmware 0.7.30+)
-  constructor(ble, getLang, getVoice = () => 'pokedex', canSave = () => false) {
+  // ballFx(): the ball adds the voice effects itself (firmware 0.7.37+)
+  constructor(ble, getLang, getVoice = () => 'pokedex', canSave = () => false, ballFx = () => false) {
     super();
+    this.ballFx = ballFx;
     this.ble = ble;
     this.getLang = getLang;
     this.getVoice = getVoice;
@@ -187,24 +193,34 @@ export class Pokedex extends EventTarget {
   }
 
   // Folder on the ball for answers in this language and voice settings
+  // (ball adds the effects: one folder per language, whatever the settings)
   saveFolder(lang = this.getLang(), fxValues = voiceFx(lang)) {
+    if (this.ballFx()) return `${lang}-${hash8(JSON.stringify([PLAIN_VERSION[lang] ?? 1, this.getVoice(), 'plain']))}`;
     return `${lang}-${hash8(JSON.stringify([ANSWER_VERSION, this.getVoice(), fxValues]))}`;
   }
 
-  // Every preset of both languages: { lang, id, fx, dir }
+  // What to save: { lang, id, fx, dir } for every preset of both languages,
+  // or one plain set per language when the ball adds the effects (fx 'plain')
   presetSets() {
+    if (this.ballFx()) return ['en', 'nl'].map((lang) => ({ lang, id: 'plain', fx: 'plain', dir: this.saveFolder(lang) }));
     return ['en', 'nl'].flatMap((lang) => VOICE_PRESETS[lang].map((p) => ({ lang, id: p.id, fx: p.fx, dir: this.saveFolder(lang, p.fx) })));
+  }
+
+  // Effects for the ball to add while playing a plain voice, or undefined
+  _playFx(lang) {
+    return this.ballFx() && this.getVoice() === 'pokedex' ? voiceFx(lang) : undefined;
   }
 
   // Plays the saved answer, or makes it, saves it on the ball and plays it
   async _replySaved(answer, lang) {
     const file = `${this.saveFolder(lang)}/${answer.slug}.adp`;
-    const ask = () => this.ble.request({ cmd: 'pokedex_answer', ok: true, file }, (m) => m.t === 'dex' && m.file === file);
+    const fx = this._playFx(lang);
+    const ask = () => this.ble.request({ cmd: 'pokedex_answer', ok: true, file, fx }, (m) => m.t === 'dex' && m.file === file);
     let pcm = null;
     await this._exclusive(async () => {
       this._emit('status', { state: 'sending' });
       if ((await ask()).have) return;   // the ball plays it
-      pcm = await this._voice(answer.say, lang);
+      pcm = await this._voice(answer.say, lang, this.ballFx() ? 'plain' : null);
       if (pcm.fellBack) return;          // robot voice: not saved, sent below
       this._emit('status', { state: 'sending' });
       await this.ble.transfer('dex', adpcmEncode(new AdpcmState(), pcm), { path: file });
@@ -214,15 +230,16 @@ export class Pokedex extends EventTarget {
     if (pcm) await this._exclusive(() => this._send(pcm, false));
   }
 
-  async _voice(text, lang) {
+  async _voice(text, lang, fxValues = null) {
     this._emit('status', { state: 'speaking' });
-    return speak(text, lang, this.getVoice(), (pct) => this._emit('status', { state: 'loadingVoice', pct }));
+    return speak(text, lang, this.getVoice(), (pct) => this._emit('status', { state: 'loadingVoice', pct }), fxValues);
   }
 
-  async _send(pcm, play) {
+  // fx: effects for the ball to add (pcm is then the plain voice)
+  async _send(pcm, play, fx) {
     this._emit('status', { state: 'sending' });
     await this.ble.transfer('file', adpcmEncode(new AdpcmState(), pcm), { path: 'answer.adp' });
-    await this.ble.command(play ? { cmd: 'pokedex_answer', ok: true, play: true } : { cmd: 'pokedex_answer', ok: true });
+    await this.ble.command({ cmd: 'pokedex_answer', ok: true, ...(play ? { play: true } : {}), ...(fx ? { fx } : {}) });
   }
 
   // The Pokémon (slugs) with an answer saved in folder dir
@@ -402,7 +419,9 @@ export class Pokedex extends EventTarget {
   // play: the ball plays it right away (voice test), instead of only as the
   // answer the Pokédex game is waiting for
   async _speakAndSend(text, lang, play = false) {
-    await this._send(await this._voice(text, lang), play);
+    const fx = this._playFx(lang);
+    const pcm = await this._voice(text, lang, fx ? 'plain' : null);
+    await this._send(pcm, play, pcm.fellBack ? undefined : fx);
   }
 
   // Plays a sample sentence in the current voice on the ball (voice settings)

@@ -310,6 +310,7 @@ const STRINGS = {
     'voice.preset.custom': 'Custom',
     'voice.presetHint': 'Ready-made voice: "Update Pokémon list" saves its answers on the ball, so the Pokédex answers at once.',
     'voice.customHint': 'Your own voice: answers are made when a Pokémon is asked (and then saved), not by "Update Pokémon list".',
+    'voice.ballHint': 'The ball adds the voice effects itself, so every voice (also your own) uses the answers saved by "Update Pokémon list".',
     'dex.countLine': '{lang}: {list} (of {of})',
     'prep.title': 'Make answers on this computer',
     'prep.start': 'Choose folder and start…',
@@ -335,7 +336,7 @@ const STRINGS = {
     'dex.stopped': 'Stopped. Press Update to continue where it stopped.',
     'dex.clearConfirm': 'Remove all Pokédex answers saved on the ball (all languages and voices)?',
     'dex.cleared': '{n} answers removed',
-    'dex.hint': 'The Pokédex then answers at once from the SD card of the ball. Update asks for the newest list of Pokémon and makes only the answers that are missing, for every voice preset in English and Dutch. The first time takes long (a few hours, about 100 MB per voice): keep this page open, best on a computer; you can stop and continue later. Answers are also saved one by one as Pokémon are asked.',
+    'dex.hint': 'The Pokédex then answers at once from the SD card of the ball. Update asks for the newest list of Pokémon and makes only the answers that are missing, in English and Dutch. The first time takes long (about two hours, about 100 MB per language): keep this page open, best on a computer; you can stop and continue later. Answers are also saved one by one as Pokémon are asked.',
   },
 
   nl: {
@@ -649,6 +650,7 @@ const STRINGS = {
     'voice.preset.custom': 'Eigen',
     'voice.presetHint': 'Kant-en-klare stem: "Pokémonlijst bijwerken" bewaart de antwoorden op de bal, zodat de Pokédex meteen antwoordt.',
     'voice.customHint': 'Je eigen stem: antwoorden worden gemaakt als een Pokémon gevraagd wordt (en dan bewaard), niet door "Pokémonlijst bijwerken".',
+    'voice.ballHint': 'De bal voegt de stemeffecten zelf toe, dus elke stem (ook je eigen) gebruikt de antwoorden van "Pokémonlijst bijwerken".',
     'dex.countLine': '{lang}: {list} (van {of})',
     'prep.title': 'Antwoorden maken op deze computer',
     'prep.start': 'Map kiezen en starten…',
@@ -674,7 +676,7 @@ const STRINGS = {
     'dex.stopped': 'Gestopt. Druk op Bijwerken om verder te gaan waar het stopte.',
     'dex.clearConfirm': 'Alle Pokédex-antwoorden op de bal wissen (alle talen en stemmen)?',
     'dex.cleared': '{n} antwoorden gewist',
-    'dex.hint': 'De Pokédex antwoordt dan meteen van de SD-kaart van de bal. Bijwerken vraagt de nieuwste lijst Pokémon op en maakt alleen de antwoorden die nog ontbreken, voor elke kant-en-klare stem in het Engels en Nederlands. De eerste keer duurt lang (een paar uur, ongeveer 100 MB per stem): houd deze pagina open, liefst op een computer; je kan stoppen en later verdergaan. Antwoorden worden ook één voor één bewaard als een Pokémon gevraagd wordt.',
+    'dex.hint': 'De Pokédex antwoordt dan meteen van de SD-kaart van de bal. Bijwerken vraagt de nieuwste lijst Pokémon op en maakt alleen de antwoorden die nog ontbreken, in het Engels en Nederlands. De eerste keer duurt lang (ongeveer twee uur, ongeveer 100 MB per taal): houd deze pagina open, liefst op een computer; je kan stoppen en later verdergaan. Antwoorden worden ook één voor één bewaard als een Pokémon gevraagd wordt.',
 
     // Games: the ball sends English names; translated here by game id
     'g.hot_potato.name': 'Hete Aardappel',

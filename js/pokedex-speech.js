@@ -80,7 +80,7 @@ function loadSpeaker() {
         window.module = { exports: {} };
         window.exports = window.module.exports;
         window.require = (name) => {
-          if (name === './ESpeak.js?v=b9f28f8b') return ESpeak;
+          if (name === './ESpeak.js?v=c7eac460') return ESpeak;
           throw new Error('meSpeak needs ' + name);
         };
         await loadScript(LIB_MESPEAK + 'src/index.js');
@@ -189,7 +189,7 @@ function pageImports() {
 function piperWorker() {
   if (!worker) {
     // The same "isolate" switch as the page, so the worker may use all cores too
-    const url = new URL('./piper-worker.js?v=b9f28f8b' + (self.crossOriginIsolated ? '?isolate' : ''), import.meta.url);
+    const url = new URL('./piper-worker.js?v=c7eac460' + (self.crossOriginIsolated ? '?isolate' : ''), import.meta.url);
     worker = new Worker(url, { type: 'module' });
     worker.onmessage = (e) => {
       const m = e.data, j = jobs.get(m.id);
@@ -274,14 +274,15 @@ function biquad(x, rate, type, freq, q = 0.707, gainDb = 0) {
 //   metallic: amount of "device" resonance (0 - 1)
 // Per language (each Piper voice needs its own tuning). Tuned by ear on the ball.
 export const VOICE_FX_DEFAULTS = {
-  nl: { pitch: 1.22, speed: 1, robot: 0.5, metallic: 0.7 },
+  nl: { pitch: 1.3, speed: 0.8, robot: 0, metallic: 0.8 },
   en: { pitch: 1.06, speed: 1, robot: 0, metallic: 0.6 },
 };
 
 // Ready-made voices per language. "Update Pokémon list" saves the answers of
 // every preset on the ball, so switching between them stays instant. The
-// first one is the default (same values as VOICE_FX_DEFAULTS, so answers
-// saved before presets existed still count). Adding one here = another
+// first one is the default (same values as VOICE_FX_DEFAULTS). With firmware
+// 0.7.37+ the ball adds the effects itself and presets cost nothing; for
+// older firmware every preset is saved separately. Adding one here = another
 // ~100 MB on the SD card and another round of saving.
 export const VOICE_PRESETS = {
   nl: [
@@ -457,7 +458,8 @@ function concat(a, b) {
 // voice: 'pokedex' (male Piper voice + device effect + beep), 'natural'
 // (female Piper voice) or 'robot' (meSpeak). A Piper voice that fails to load
 // falls back to the robot voice (the result then has .fellBack = true).
-// fxValues: effect settings to use instead of the current ones (presets).
+// fxValues: effect settings to use instead of the current ones (presets), or
+// 'plain': the voice without effects or beep, for a ball that adds them itself.
 // The plain voice of the last few sentences is kept, so the same sentence
 // with other effects (every preset of a Pokémon) is made only once.
 const rawCache = new Map();   // `${voice}|${lang}|${text}` -> wav bytes
@@ -491,9 +493,10 @@ export async function speak(text, lang, voice = 'pokedex', onProgress, fxValues 
     rawCache.set(key, wav);
     while (rawCache.size > 4) rawCache.delete(rawCache.keys().next().value);
   }
-  const f = fxValues || fx[lang] || fx.nl;
+  const plain = fxValues === 'plain';   // no effects or beep: the ball adds them (0.7.37+)
+  const f = (!plain && fxValues) || fx[lang] || fx.nl;
   let { samples, rate } = parseWav(wav);
-  if (voice === 'pokedex') {
+  if (voice === 'pokedex' && !plain) {
     // Raise pitch + tempo a little by treating the voice as recorded faster;
     // the beep keeps its own pitch.
     const voiceAt16k = resample(deviceEffect(samples, rate, lang, f), rate * Math.min(1.3, Math.max(0.9, f.pitch)), 16000);

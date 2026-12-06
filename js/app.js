@@ -1,12 +1,12 @@
-import { PokeballBLE } from './pokeball-ble.js?v=b9f28f8b';
-import { VoiceRecorder, playPcm } from './recorder.js?v=b9f28f8b';
-import { t, tErr, gameName, gameDesc, getLang, setLang, applyStatic } from './i18n.js?v=b9f28f8b';
-import { Pokedex } from './pokedex.js?v=b9f28f8b';
-import { allSpecies } from './pokedex-brain.js?v=b9f28f8b';
-import { matchGame } from './voice-games.js?v=b9f28f8b';
-import { setVoiceFx, VOICE_FX_DEFAULTS, VOICE_PRESETS, presetOf } from './pokedex-speech.js?v=b9f28f8b';
-import { FlightGame } from './flight.js?v=b9f28f8b';
-import { RunnerGame } from './runner.js?v=b9f28f8b';
+import { PokeballBLE } from './pokeball-ble.js?v=c7eac460';
+import { VoiceRecorder, playPcm } from './recorder.js?v=c7eac460';
+import { t, tErr, gameName, gameDesc, getLang, setLang, applyStatic } from './i18n.js?v=c7eac460';
+import { Pokedex } from './pokedex.js?v=c7eac460';
+import { allSpecies } from './pokedex-brain.js?v=c7eac460';
+import { matchGame } from './voice-games.js?v=c7eac460';
+import { setVoiceFx, VOICE_FX_DEFAULTS, VOICE_PRESETS, presetOf } from './pokedex-speech.js?v=c7eac460';
+import { FlightGame } from './flight.js?v=c7eac460';
+import { RunnerGame } from './runner.js?v=c7eac460';
 
 const $ = (s) => document.querySelector(s);
 const ble = new PokeballBLE();
@@ -1197,6 +1197,9 @@ try {
   const saved = JSON.parse(localStorage.getItem(FX_KEY) || '{}');
   if ('pitch' in saved) Object.assign(voiceFx.nl, saved);   // older single setting = the Dutch one
   else for (const l of ['nl', 'en']) Object.assign(voiceFx[l], saved[l] || {});
+  // The Dutch Pokédex preset changed (0.7.37): who had the old one gets the new one
+  const old = { pitch: 1.22, speed: 1, robot: 0.5, metallic: 0.7 };
+  if (Object.keys(old).every((k) => Math.abs(voiceFx.nl[k] - old[k]) < 1e-6)) voiceFx.nl = { ...VOICE_FX_DEFAULTS.nl };
 } catch { /* blocked */ }
 let fxLang = getLang();
 // Your own slider values ("Custom"), kept apart so trying a preset doesn't lose them
@@ -1242,7 +1245,7 @@ function renderFx() {
     $('#fx-' + k).value = v[k];
     $('#fx-' + k + '-val').textContent = k === 'pitch' || k === 'speed' ? `×${Number(v[k]).toFixed(2)}` : `${Math.round(v[k] * 100)}%`;
   }
-  $('#voice-saved').textContent = t(active === 'custom' ? 'voice.customHint' : 'voice.presetHint');
+  $('#voice-saved').textContent = t(ballAddsFx() ? 'voice.ballHint' : active === 'custom' ? 'voice.customHint' : 'voice.presetHint');
   for (const l of ['nl', 'en']) setVoiceFx(l, voiceFx[l]);
 }
 for (const b of document.querySelectorAll('.fx-lang-btn')) {
@@ -1262,7 +1265,8 @@ $('#btn-voice-test').addEventListener('click', () => safe(() => pokedex.demo(fxL
 
 // Pokédex answers saved on the ball's SD card (firmware 0.7.30+)
 const canSaveAnswers = () => !!state.sd && !!state.info && cmpVersion(state.info.fw, '0.7.30') >= 0;
-const pokedex = new Pokedex(ble, getLang, getVoice, canSaveAnswers);
+const ballAddsFx = () => !!state.info && cmpVersion(state.info.fw, '0.7.37') >= 0;
+const pokedex = new Pokedex(ble, getLang, getVoice, canSaveAnswers, ballAddsFx);
 const pdx = { status: null, question: null, answer: null, preparing: false };   // shown in #sec-pokedex
 
 function renderPokedex() {
@@ -1344,7 +1348,8 @@ function renderDex() {
   } else {
     // One line per language: "English: Pokédex 57 · Robot 0 · Deep 0 (of 1025)"
     for (const lang of ['en', 'nl']) {
-      const parts = dex.sets.filter((x) => x.lang === lang).map((x) => `${presetName(x.id)} ${dexStored(x)}`);
+      // (one plain set per language when the ball adds the effects: "English: 57 (of 1025)")
+      const parts = dex.sets.filter((x) => x.lang === lang).map((x) => (x.id === 'plain' ? String(dexStored(x)) : `${presetName(x.id)} ${dexStored(x)}`));
       const line = document.createElement('div');
       line.textContent = t('dex.countLine', { lang: t('dex.lang.' + lang), list: parts.join(' · '), of: dex.count ?? '?' });
       box.appendChild(line);

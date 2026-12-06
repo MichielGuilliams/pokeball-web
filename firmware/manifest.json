@@ -1,6 +1,6 @@
 {
-    "version":  "0.7.36",
+    "version":  "0.7.37",
     "file":  "pokeball.bin",
-    "notes":  "Faster USB drive (8 KB buffer)",
+    "notes":  "The ball adds the Pokedex voice effects itself: one saved voice per language",
     "date":  "2026-12-06"
 }
