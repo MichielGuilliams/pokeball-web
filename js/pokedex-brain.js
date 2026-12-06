@@ -561,11 +561,46 @@ export function loadPronunciations(fresh = false) {
   return sayEnPromise;
 }
 
+// The English sounds-like spelling rewritten with Dutch spelling rules, so the
+// Dutch voice says the name the same way ("Peeka-choo" -> "Pieka-tsjoe").
+// Per part between hyphens/spaces.
+export function enToNl(say) {
+  return say.split(/(\s+|-)/).map((part) => {
+    if (!/[a-z]/i.test(part)) return part;
+    const cap = /^[A-Z]/.test(part);
+    // Input lowercase, output uppercase while converting (never converted twice)
+    let x = part.toLowerCase();
+    if (x === 'iron') x = 'AIREN';
+    x = { pow: 'PAU', chow: 'TSJAU', great: 'GREET', walking: 'WOKING' }[x] || x;
+    x = x
+      .replace(/^([^aeiou]{1,3})(ie|ye|y)$/, '$1AI')            // Tie, Rye, Fly: English "eye"
+      .replace(/eye|igh/g, 'AI')
+      .replace(/dg(?=e|i)/g, 'DZJ').replace(/j/g, 'DJ')
+      .replace(/tch|ch/g, 'TSJ').replace(/sh/g, 'SJ').replace(/zh/g, 'ZJ').replace(/th/g, 'T').replace(/ph/g, 'F').replace(/^wh/, 'W')
+      .replace(/qu/g, 'KW').replace(/ck/g, 'K').replace(/c(?=[eiy])/g, 'S').replace(/c/g, 'K')
+      .replace(/ore$/, 'OOR')
+      .replace(/(^|[^aeiou])([aiou])([bdfgklmnprstvzKSTF])e$/, (m, p, v, c) => p + { a: 'EE', i: 'AI', o: 'OO', u: 'OE' }[v] + c)   // magic e: Prime, Bone, Wake
+      .replace(/ee|ea/g, 'IE').replace(/oo/g, 'OE').replace(/oa/g, 'OO').replace(/ay/g, 'EE').replace(/oh/g, 'OO')
+      .replace(/oy|oi/g, 'OI').replace(/air/g, 'ÈR').replace(/ow$/, 'OO').replace(/ow|ou/g, 'AU').replace(/aw/g, 'O')
+      .replace(/ew|ue/g, 'JOE').replace(/uh/g, 'E').replace(/ull$/, 'EL')
+      .replace(/u(?=[bdfgklmnpstvzKSTF](?:[^aeiou]|$))/g, 'A')   // Mud, Bun: English short u
+      .replace(/y(?=[aeiouAEIOUÈ])/g, 'J').replace(/y$/, 'IE').replace(/y(?=[^aeiouAEIOUÈ])/g, 'AI')
+      .toLowerCase();
+    return cap ? x.charAt(0).toUpperCase() + x.slice(1) : x;
+  }).join('');
+}
+
 function sayName(name, lang) {
   const slug = nameToSlug.get(name) || normalize(name).replace(/ /g, '-');
   if (lang !== 'nl') return SAY_EN[slug] || name;
-  return SAY_NL[slug] || respellNl(name);
+  // Dutch: tuned by ear first, then the English pronunciation in Dutch spelling
+  return SAY_NL[slug] || (SAY_EN[slug] ? enToNl(SAY_EN[slug]) : respellNl(name));
 }
+const sayWord = (w, lang) => {
+  const k = w.toLowerCase();
+  if (lang !== 'nl') return SAY_EN[k] || w;
+  return SAY_NL[k] || (SAY_EN[k] ? enToNl(SAY_EN[k]) : w);
+};
 
 // The answer text with every Pokémon name replaced by its pronunciation
 // (English: also "Pokémon" and "Pokédex", which the voice reads as "poke-ee-mon")
@@ -578,7 +613,7 @@ function spokenText(text, lang) {
   for (const n of names) out = out.split(n).join('\u0000' + names.indexOf(n) + '\u0000');
   for (const n of names) out = out.split('\u0000' + names.indexOf(n) + '\u0000').join(sayName(n, lang));
   // Names in the respelling table that weren't looked up (fixed sentences like the voice test)
-  if (lang !== 'nl') out = out.replace(/\b[A-Z][a-z]+\b/g, (w) => SAY_EN[w.toLowerCase()] || w);
+  out = out.replace(/\b[A-Z][a-z]+\b/g, (w) => sayWord(w, lang));
   return out;
 }
 export { spokenText };
@@ -608,7 +643,7 @@ export async function answerQuestion(text, lang, alsoHeard = []) {
 
 // The Pokédex answer for one Pokémon (the same every time: saved on the ball)
 export async function answerFor(slug, lang) {
-  if (lang !== 'nl') await loadPronunciations();
+  await loadPronunciations();
   const p = await pokemonInfo(slug);
   nameToSlug.set(p.name, slug);
   const text = await buildAnswer(p, 'intro', lang);

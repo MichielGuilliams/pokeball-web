@@ -13,15 +13,15 @@
 // Events (CustomEvent detail):
 //   'status'  { state: 'listening' | 'loading' (pct) | 'transcribing' | 'thinking' | 'speaking' | 'sending' | 'idle' }
 //   'question' { text }      'answer' { text, pokemon, kind }      'error' { message }
-import { AdpcmState, adpcmDecode, adpcmEncode } from './adpcm.js?v=92783380';
-import { allSpecies, answerFor, answerQuestion, loadPronunciations, spokenText } from './pokedex-brain.js?v=92783380';
-import { VOICE_PRESETS, requireVoiceWorker, loadListener, preloadNaturalVoice, preloadSpeaker, speak, transcribe, voiceFx } from './pokedex-speech.js?v=92783380';
+import { AdpcmState, adpcmDecode, adpcmEncode } from './adpcm.js?v=63850dc8';
+import { allSpecies, answerFor, answerQuestion, loadPronunciations, spokenText } from './pokedex-brain.js?v=63850dc8';
+import { VOICE_PRESETS, requireVoiceWorker, loadListener, preloadNaturalVoice, preloadSpeaker, speak, transcribe, voiceFx } from './pokedex-speech.js?v=63850dc8';
 
 // Raise when the answer text or the voice processing changes: saved answers
 // then go to a new folder (the old ones are no longer used)
 const ANSWER_VERSION = 1;
 // Same for the plain voices (ball adds the effects), per language
-const PLAIN_VERSION = { en: 3, nl: 1 };   // en 3: pronunciation of all 1025 names
+const PLAIN_VERSION = { en: 3, nl: 2 };   // en 3 / nl 2: pronunciation of all 1025 names
 
 // FNV-1a, 8 hex digits
 function hash8(s) {
@@ -430,7 +430,7 @@ export class Pokedex extends EventTarget {
     if (this.busy) return;
     this.busy = true;
     try {
-      if (lang !== 'nl') await loadPronunciations();
+      await loadPronunciations();
       await this._exclusive(() => this._speakAndSend(lang === 'nl'
         ? 'Pokédex actief. Piekatsjoe. Type: elektrisch. Lengte: 40 centimeter. Gewicht: 6 kilo. Evolueert in Raitsjoe.'
         : spokenText('Hello! I am the Pokédex. Pikachu, the Mouse Pokémon. It is an electric type Pokémon.', 'en'), lang, true));

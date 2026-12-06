@@ -80,7 +80,7 @@ function loadSpeaker() {
         window.module = { exports: {} };
         window.exports = window.module.exports;
         window.require = (name) => {
-          if (name === './ESpeak.js?v=92783380') return ESpeak;
+          if (name === './ESpeak.js?v=63850dc8') return ESpeak;
           throw new Error('meSpeak needs ' + name);
         };
         await loadScript(LIB_MESPEAK + 'src/index.js');
@@ -189,7 +189,7 @@ function pageImports() {
 function piperWorker() {
   if (!worker) {
     // The same "isolate" switch as the page, so the worker may use all cores too
-    const url = new URL('./piper-worker.js?v=92783380' + (self.crossOriginIsolated ? '?isolate' : ''), import.meta.url);
+    const url = new URL('./piper-worker.js?v=63850dc8' + (self.crossOriginIsolated ? '?isolate' : ''), import.meta.url);
     worker = new Worker(url, { type: 'module' });
     worker.onmessage = (e) => {
       const m = e.data, j = jobs.get(m.id);
