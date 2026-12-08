@@ -8,8 +8,8 @@
 // The ball sends {"t":"hop","j":jumps,"b":presses}: counters, so a lost
 // notification only delays an action. It also comes 4 times a second as a
 // sign of life.
-import { t, getLang } from './i18n.js?v=653d25e2';
-import { setupBigScreen } from './bigscreen.js?v=653d25e2';
+import { t, getLang } from './i18n.js?v=58346d9a';
+import { setupBigScreen } from './bigscreen.js?v=58346d9a';
 
 const W = 640, H = 360;               // game world; scaled to the screen
 const GROUND = 300;                    // y of the path
@@ -563,7 +563,6 @@ export class RunnerGame {
     }
     this.catches = this.catches.filter((c) => c.left > -0.3);
     this._moveBits(dt);
-    this.shake = Math.max(0, this.shake - dt * 2);
   }
 
   // How high above the path something is: hoppers hop, flyers fly
@@ -797,6 +796,9 @@ export class RunnerGame {
     this.last = now;
     if (this.screen === 'play') this.step(dt);
     if (this.screen !== 'pause') this._moveScenery(dt);
+    // The shake fades on every screen: a last hit sets it just before the
+    // game-over screen, where step() no longer runs (it shook forever)
+    this.shake = Math.max(0, this.shake - dt * 2);
     this.draw();
   }
 

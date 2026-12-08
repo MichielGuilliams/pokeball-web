@@ -13,9 +13,9 @@
 // Events (CustomEvent detail):
 //   'status'  { state: 'listening' | 'loading' (pct) | 'transcribing' | 'thinking' | 'speaking' | 'sending' | 'idle' }
 //   'question' { text }      'answer' { text, pokemon, kind }      'error' { message }
-import { AdpcmState, adpcmDecode, adpcmEncode } from './adpcm.js?v=653d25e2';
-import { allSpecies, answerFor, answerQuestion, loadPronunciations, notRecognised, rankPokemon, spokenText, writtenNames } from './pokedex-brain.js?v=653d25e2';
-import { VOICE_PRESETS, listenerInfo, requireVoiceWorker, loadListener, preloadNaturalVoice, preloadSpeaker, recogniseName, speak, transcribe, voiceFx } from './pokedex-speech.js?v=653d25e2';
+import { AdpcmState, adpcmDecode, adpcmEncode } from './adpcm.js?v=58346d9a';
+import { allSpecies, answerFor, answerQuestion, loadPronunciations, notRecognised, rankPokemon, spokenText, writtenNames } from './pokedex-brain.js?v=58346d9a';
+import { VOICE_PRESETS, listenerInfo, requireVoiceWorker, loadListener, preloadNaturalVoice, preloadSpeaker, recogniseName, speak, transcribe, voiceFx } from './pokedex-speech.js?v=58346d9a';
 
 // Raise when the answer text or the voice processing changes: saved answers
 // then go to a new folder (the old ones are no longer used)

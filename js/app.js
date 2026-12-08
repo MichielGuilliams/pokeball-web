@@ -1,12 +1,12 @@
-import { PokeballBLE } from './pokeball-ble.js?v=653d25e2';
-import { VoiceRecorder, playPcm } from './recorder.js?v=653d25e2';
-import { t, tErr, gameName, gameDesc, getLang, setLang, applyStatic } from './i18n.js?v=653d25e2';
-import { Pokedex } from './pokedex.js?v=653d25e2';
-import { allSpecies } from './pokedex-brain.js?v=653d25e2';
-import { matchGame } from './voice-games.js?v=653d25e2';
-import { setVoiceFx, VOICE_FX_DEFAULTS, VOICE_PRESETS, presetOf } from './pokedex-speech.js?v=653d25e2';
-import { FlightGame } from './flight.js?v=653d25e2';
-import { RunnerGame } from './runner.js?v=653d25e2';
+import { PokeballBLE } from './pokeball-ble.js?v=58346d9a';
+import { VoiceRecorder, playPcm } from './recorder.js?v=58346d9a';
+import { t, tErr, gameName, gameDesc, getLang, setLang, applyStatic } from './i18n.js?v=58346d9a';
+import { Pokedex } from './pokedex.js?v=58346d9a';
+import { allSpecies } from './pokedex-brain.js?v=58346d9a';
+import { matchGame } from './voice-games.js?v=58346d9a';
+import { setVoiceFx, VOICE_FX_DEFAULTS, VOICE_PRESETS, presetOf } from './pokedex-speech.js?v=58346d9a';
+import { FlightGame } from './flight.js?v=58346d9a';
+import { RunnerGame } from './runner.js?v=58346d9a';
 
 const $ = (s) => document.querySelector(s);
 const ble = new PokeballBLE();
