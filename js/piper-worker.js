@@ -10,7 +10,7 @@
 let tts = null;
 
 // Workers don't get the page's import map, and vits-web imports the bare name
-// "onnxruntime-web" (plus "./piper-xxx.js?v=fb4f8179" next to itself). Load its source,
+// "onnxruntime-web" (plus "./piper-xxx.js?v=653d25e2" next to itself). Load its source,
 // put full addresses in, and start it from a blob.
 async function loadLib(lib, imports) {
   const src = await (await fetch(lib)).text();

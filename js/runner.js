@@ -8,7 +8,8 @@
 // The ball sends {"t":"hop","j":jumps,"b":presses}: counters, so a lost
 // notification only delays an action. It also comes 4 times a second as a
 // sign of life.
-import { t, getLang } from './i18n.js?v=fb4f8179';
+import { t, getLang } from './i18n.js?v=653d25e2';
+import { setupBigScreen } from './bigscreen.js?v=653d25e2';
 
 const W = 640, H = 360;               // game world; scaled to the screen
 const GROUND = 300;                    // y of the path
@@ -141,6 +142,7 @@ export class RunnerGame {
     this.el.innerHTML = `
       <canvas></canvas>
       <div class="fl-top">
+        <button class="fl-big icon-btn"></button>
         <button class="fl-mute icon-btn"></button>
         <button class="fl-exit icon-btn">✕</button>
       </div>
@@ -191,6 +193,8 @@ export class RunnerGame {
     });
     this._onHide = () => { if (document.hidden) this.pause(); else this._wakeLock(); };
     this._onResize = () => this._resize();
+    // Big screen mode: full screen in landscape (the field is already 16:9)
+    this._unBig = setupBigScreen(this.el, q('.fl-big'), () => requestAnimationFrame(() => this._resize()), (on) => t(on ? 'fl.bigOff' : 'fl.bigOn'));
     window.addEventListener('keydown', this._onKey);
     window.addEventListener('resize', this._onResize);
     document.addEventListener('visibilitychange', this._onHide);
@@ -217,6 +221,7 @@ export class RunnerGame {
     clearInterval(this.watch);
     window.removeEventListener('keydown', this._onKey);
     window.removeEventListener('resize', this._onResize);
+    this._unBig?.();
     document.removeEventListener('visibilitychange', this._onHide);
     this.lock?.release?.().catch(() => {});
     this.sounds.close();

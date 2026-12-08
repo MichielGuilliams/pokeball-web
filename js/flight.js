@@ -6,7 +6,8 @@
 // The sensor can sit in the ball at any angle, so the player shows once which
 // way is right (saved). Every game starts with "hold it comfortably and press":
 // that position is the middle.
-import { t, getLang } from './i18n.js?v=fb4f8179';
+import { t, getLang } from './i18n.js?v=653d25e2';
+import { bigScreen, setupBigScreen } from './bigscreen.js?v=653d25e2';
 
 const W = 360, H = 640;                 // game world; scaled to the screen
 const FULL_TILT = 22 * Math.PI / 180;   // this much tilt = full speed
@@ -181,6 +182,7 @@ export class FlightGame {
     this.el.innerHTML = `
       <canvas></canvas>
       <div class="fl-top">
+        <button class="fl-big icon-btn"></button>
         <button class="fl-mute icon-btn"></button>
         <button class="fl-exit icon-btn">✕</button>
       </div>
@@ -231,6 +233,7 @@ export class FlightGame {
     };
     this._onHide = () => { if (document.hidden) this.pause(); else this._wakeLock(); };
     this._onResize = () => this._resize();
+    this._unBig = setupBigScreen(this.el, q('.fl-big'), () => requestAnimationFrame(() => this._resize()), (on) => t(on ? 'fl.bigOff' : 'fl.bigOn'));
     window.addEventListener('keydown', this._onKey);
     window.addEventListener('keyup', this._onKey);
     window.addEventListener('resize', this._onResize);
@@ -242,10 +245,16 @@ export class FlightGame {
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     const w = this.el.clientWidth, h = this.el.clientHeight;
     this.zoom = Math.min(w / W, h / H);
-    this.canvas.style.width = `${W * this.zoom}px`;
-    this.canvas.style.height = `${H * this.zoom}px`;
-    this.canvas.width = Math.round(W * this.zoom * dpr);
-    this.canvas.height = Math.round(H * this.zoom * dpr);
+    // Big screen mode on a wide screen: the canvas fills the width; the sea
+    // goes on at the sides with large score / boss panels (ox: world units
+    // left and right of the playing field)
+    const wide = bigScreen() && w > h * 1.1;
+    const cw = wide ? w : W * this.zoom, ch = H * this.zoom;
+    this.ox = wide ? (cw / this.zoom - W) / 2 : 0;
+    this.canvas.style.width = `${cw}px`;
+    this.canvas.style.height = `${ch}px`;
+    this.canvas.width = Math.round(cw * dpr);
+    this.canvas.height = Math.round(ch * dpr);
   }
 
   async _wakeLock() {
@@ -260,6 +269,7 @@ export class FlightGame {
     window.removeEventListener('keyup', this._onKey);
     window.removeEventListener('resize', this._onResize);
     document.removeEventListener('visibilitychange', this._onHide);
+    this._unBig?.();
     this.lock?.release?.().catch(() => {});
     this.sounds.close();
     this.el.remove();
@@ -951,8 +961,18 @@ export class FlightGame {
   }
 
   draw() {
-    const g = this.g, k = this.canvas.width / W;
-    g.setTransform(k, 0, 0, k, 0, 0);
+    const g = this.g, k = this.canvas.height / H, ox = this.ox || 0;
+    if (ox) {   // big screen: the sides
+      g.setTransform(k, 0, 0, k, 0, 0);
+      const side = g.createLinearGradient(0, 0, 0, H);
+      side.addColorStop(0, '#1f6a9e');
+      side.addColorStop(1, '#134a75');
+      g.fillStyle = side;
+      g.fillRect(0, 0, W + 2 * ox, H);
+    }
+    g.setTransform(k, 0, 0, k, ox * k, 0);
+    g.save();
+    if (ox) { g.beginPath(); g.rect(0, 0, W, H); g.clip(); }
     if (this.shake > 0 && !this.calm) g.translate(rnd(-1, 1) * this.shake * 12, rnd(-1, 1) * this.shake * 12);
     const sea = g.createLinearGradient(0, 0, 0, H);
     sea.addColorStop(0, '#2c7fb8');
@@ -985,7 +1005,37 @@ export class FlightGame {
       this._text(x.text, x.x, x.y, x.size);
     }
     g.globalAlpha = 1;
-    this._hud();
+    g.restore();
+    if (ox >= 90) this._sideHud(ox); else this._hud();
+  }
+
+  // Big screen: score and hearts in the left panel, the boss in the right one
+  _sideHud(ox) {
+    const g = this.g, me = this.me;
+    const lx = -ox / 2, rx = W + ox / 2;
+    const s = Math.min(1.6, ox / 110);   // text size factor
+    g.fillStyle = '#0b2a4255';
+    g.fillRect(-ox, 0, ox - 6, H);
+    g.fillRect(W + 6, 0, ox - 6, H);
+    g.fillStyle = '#ffffff33';
+    g.fillRect(-2, 0, 2, H);
+    g.fillRect(W, 0, 2, H);
+    g.textAlign = 'center';
+    this._text(t('fl.points'), lx, 70, 14 * s);
+    this._text(this.score.toLocaleString(getLang()), lx, 70 + 34 * s, 30 * s);
+    const r = 9 * s, gap = r * 2.6, per = Math.max(1, Math.floor((ox - 24) / gap));
+    for (let i = 0; i < me.hearts; i++) {
+      const row = Math.floor(i / per), col = i % per, n = Math.min(per, me.hearts - row * per);
+      this._heart(lx + (col - (n - 1) / 2) * gap, 70 + 70 * s + row * gap, r, '#ff4a5a');
+    }
+    const boss = this.enemies.find((e) => e.type === 'boss');
+    if (boss) {
+      const bw = 22 * s, top = 110, bh = H - 2 * top;
+      this._text(t('fl.name.' + boss.kind), rx, top - 24, 14 * s);
+      g.fillStyle = '#0b2a42aa'; g.fillRect(rx - bw / 2, top, bw, bh);
+      const f = Math.max(0, boss.hp / boss.max);
+      g.fillStyle = boss.angry ? '#ff2a5a' : '#ff5a3c'; g.fillRect(rx - bw / 2, top + bh * (1 - f), bw, bh * f);
+    }
   }
 
   _circle(x, y, r) { this.g.beginPath(); this.g.arc(x, y, r, 0, 6.2832); this.g.fill(); }
