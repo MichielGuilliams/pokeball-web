@@ -8,7 +8,7 @@
 // The ball sends {"t":"hop","j":jumps,"b":presses}: counters, so a lost
 // notification only delays an action. It also comes 4 times a second as a
 // sign of life.
-import { t, getLang } from './i18n.js?v=6e8efe4d';
+import { t, getLang } from './i18n.js?v=fb4f8179';
 
 const W = 640, H = 360;               // game world; scaled to the screen
 const GROUND = 300;                    // y of the path
@@ -33,7 +33,24 @@ const THINGS = {
   bush: { w: 32, h: 40 },
   hopper: { w: 30, h: 30, wild: true, run: 30, points: 100 },
   roller: { w: 30, h: 26, wild: true, run: 90, points: 150 },
+  fence: { w: 64, h: 26 },                                        // a long jump
+  flyer: { w: 30, h: 22, wild: true, run: 60, points: 120 },      // flies at head height: stay low
+  mole: { w: 30, h: 30, wild: true, points: 130 },                // pops up and down from a hole
+  // thrown by bosses
+  boulder: { w: 32, h: 30, run: 110 },
+  bigBoulder: { w: 42, h: 40, run: 90 },
+  gust: { w: 34, h: 24, run: 170 },                               // head height: stay low
+  dart: { w: 30, h: 14, run: 150 },
+  spark: { w: 24, h: 20, run: 160 },
+  root: { w: 26, h: 46 },                                         // cracks first, then shoots up
 };
+// A boss every so many metres, in this order (then round again, tougher)
+const BOSSES = ['boulder', 'owl', 'hog', 'vine'];
+const BOSS_FIRST = 200, BOSS_EVERY = 320;
+const BOSS_BOX = { boulder: [70, 46], owl: [60, 48], hog: [64, 42], vine: [56, 70] };
+// ?debug&dist=190 starts at that many metres (to try the bosses)
+const PARAMS = new URLSearchParams(location.search);
+const START_M = PARAMS.has('debug') ? Math.max(0, parseInt(PARAMS.get('dist'), 10) || 0) : 0;
 
 const store = {
   get(k) { try { return localStorage.getItem(k); } catch { return null; } },
@@ -78,6 +95,9 @@ class Sounds {
   bump() { this.tone('sawtooth', 180, 60, 0.3, 0.1); }
   caught() { for (const [i, f] of [523, 659, 784].entries()) this.tone('square', f, f, 0.09, 0.04, i * 0.09); }
   miss() { this.tone('triangle', 300, 120, 0.25, 0.06); }
+  bossHit() { this.tone('square', 600, 200, 0.15, 0.06); }
+  warn() { this.tone('square', 440, 440, 0.08, 0.04); this.tone('square', 440, 440, 0.08, 0.04, 0.14); }
+  roar() { this.tone('sawtooth', 120, 60, 0.6, 0.12); }
 
   setMuted(m) { this.muted = m; store.set(KEY_MUTE, m ? '1' : '0'); }
   close() { this.ctx?.close().catch(() => {}); this.ctx = null; }
@@ -363,9 +383,12 @@ export class RunnerGame {
     me.cool = 0.35;
     me.throwing = 0.25;
     // Always hits: the ball flies to the nearest wild creature ahead
-    const target = this.things.filter((o) => THINGS[o.type].wild && !o.gone && !o.aimed && o.x > ME_X + 10)
+    // (a boss can take many balls)
+    const boss = this.boss?.ready ? this.boss : null;
+    let target = this.things.filter((o) => THINGS[o.type].wild && !o.gone && !o.aimed && o.x > ME_X + 10)
       .sort((a, b) => a.x - b.x)[0] || null;
-    if (target) target.aimed = true;
+    if (boss && (!target || target.x > boss.x)) target = boss;
+    else if (target) target.aimed = true;
     this.shots.push({ x: ME_X + 14, y: me.y - 34, vx: 430, vy: -170, target });
     this.sounds.throw();
   }
@@ -383,8 +406,14 @@ export class RunnerGame {
     this.bits = [];
     this.texts = [];
     this.score = 0;
-    this.dist = 0;
-    this.lastMetres = 0;
+    this.dist = START_M * 40;
+    this.lastMetres = START_M;
+    this.boss = null;
+    this.bossN = 0;                      // bosses met so far
+    this.bossAt = BOSS_FIRST;            // metres
+    while (this.bossAt <= START_M) { this.bossAt += BOSS_EVERY; this.bossN++; }
+    if (START_M && this.bossAt - START_M > 15) { this.bossAt = START_M + 10; }
+    this.hinted = new Set();
     this.caught = 0;
     this.nextIn = 1.6;
     this.shake = 0;
@@ -401,12 +430,16 @@ export class RunnerGame {
   _spawn() {
     const t = this.dist / 40;          // metres so far
     const kinds = ['rock', 'rock', 'log', 'hopper'];
+    if (t > 40) kinds.push('fence');
     if (t > 60) kinds.push('bush', 'hopper');
+    if (t > 90) kinds.push('flyer');
+    if (t > 130) kinds.push('mole');
     if (t > 150) kinds.push('roller', 'bush');
-    if (t > 300) kinds.push('roller');
+    if (t > 300) kinds.push('roller', 'flyer', 'mole');
     const type = pick(kinds);
     const d = THINGS[type];
     this.things.push({ type, x: W + 40, w: d.w, h: d.h, age: 0, phase: rnd(0, 6) });
+    if (type === 'flyer') this._hint('flyer', 'tr.stayLow');
     // Sometimes two small ones close together (one long jump) once it gets going
     let gap = rnd(...this.cfg.gap);
     if (this.cfg.pairs && t > 100 && type === 'rock' && Math.random() < 0.25) {
@@ -423,7 +456,7 @@ export class RunnerGame {
 
   step(dt) {
     const me = this.me;
-    this.speed = Math.min(this.cfg.speed * 2.1, this.speed + this.cfg.accel * dt);
+    if (!this.boss) this.speed = Math.min(this.cfg.speed * 2.1, this.speed + this.cfg.accel * dt);
     const dx = this.speed * dt;
     this.dist += dx;
     const metres = Math.floor(this.dist / 40);
@@ -445,18 +478,25 @@ export class RunnerGame {
     me.step += dx / 22;
 
     // obstacles and creatures
+    // a boss now and then: no other obstacles while it is there
+    if (!this.boss && metres >= this.bossAt) this._bossStart();
     this.nextIn -= dt;
-    if (this.nextIn <= 0) this._spawn();
+    if (this.nextIn <= 0 && !this.boss) this._spawn();
     const meBox = { x: ME_X - 9, y: me.y - 42, w: 18, h: 40 };
     for (const o of this.things) {
       const d = THINGS[o.type];
       o.age += dt;
+      if (o.warn !== undefined) o.warn -= dt;
       o.x -= dx + (d.run || 0) * dt;
       if (o.gone) continue;
-      const box = { x: o.x - o.w / 2 + 4, y: GROUND - this._lift(o) - o.h + 4, w: o.w - 8, h: o.h - 4 };
+      const h = this._h(o);
+      if (h < 8) continue;
+      const box = { x: o.x - o.w / 2 + 4, y: GROUND - this._lift(o) - h + 4, w: o.w - 8, h: h - 4 };
       if (me.inv <= 0 && overlap(meBox, box)) this._ouch(o);
     }
     this.things = this.things.filter((o) => o.x > -80 && !o.done);
+    if (this.boss) this._bossStep(dt, dx, meBox);
+    if (this.screen !== 'play') return;
 
     // capture balls in the air
     for (const i of this.items) {
@@ -481,11 +521,11 @@ export class RunnerGame {
     // thrown balls
     for (const b of this.shots) {
       const o = b.target;
-      if (o && !o.gone && !o.done) {
+      if (o && !o.gone && !o.done && (!o.boss || o.ready)) {
         // homing: straight to the creature (it moves too), a bit faster than it
-        const tx = o.x, ty = GROUND - this._lift(o) - o.h / 2;
+        const tx = o.x, ty = GROUND - this._lift(o) - this._h(o) / 2;
         const d = Math.hypot(tx - b.x, ty - b.y);
-        if (d < 14) { b.hit = true; this._catch(o); continue; }
+        if (d < (o.boss ? 24 : 14)) { b.hit = true; if (o.boss) this._bossHit(b); else this._catch(o); continue; }
         const v = Math.max(520, this.speed + 300);
         b.x += (tx - b.x) / d * v * dt;
         b.y += (ty - b.y) / d * v * dt;
@@ -496,8 +536,8 @@ export class RunnerGame {
       b.y += b.vy * dt;
       for (const o of this.things) {
         if (o.gone) continue;
-        const top = GROUND - this._lift(o) - o.h;
-        if (b.x > o.x - o.w / 2 && b.x < o.x + o.w / 2 && b.y > top && b.y < GROUND) {
+        const top = GROUND - this._lift(o) - this._h(o), bottom = GROUND - this._lift(o);
+        if (b.x > o.x - o.w / 2 && b.x < o.x + o.w / 2 && b.y > top && b.y < bottom) {
           b.hit = true;
           if (THINGS[o.type].wild) this._catch(o);
           else this._sparkle(b.x, b.y, 6, '#ffffff');
@@ -521,8 +561,162 @@ export class RunnerGame {
     this.shake = Math.max(0, this.shake - dt * 2);
   }
 
-  // Hoppers hop
-  _lift(o) { return o.type === 'hopper' && !o.gone ? Math.max(0, Math.sin(o.age * 5 + o.phase)) * 34 : 0; }
+  // How high above the path something is: hoppers hop, flyers fly
+  _lift(o) {
+    if (o.boss) return o.lift;
+    if (o.type === 'hopper' && !o.gone) return Math.max(0, Math.sin(o.age * 5 + o.phase)) * 34;
+    if (o.type === 'flyer') return 60 + Math.sin(o.age * 4 + o.phase) * 5;
+    if (o.type === 'gust') return 58;
+    return 0;
+  }
+
+  // How tall it is now: moles pop up and down, roots shoot up after a warning
+  _h(o) {
+    if (o.type === 'mole') return o.h * this._up(o);
+    if (o.type === 'root') return o.warn > 0 ? 0 : o.h * Math.min(1, -o.warn / 0.15);
+    return o.h;
+  }
+
+  _up(o) { return Math.max(0, Math.min(1, Math.sin(o.age * 2.6 + o.phase) * 1.8 + 0.4)); }
+
+  _hint(key, text) {
+    if (this.hinted.has(key)) return;
+    this.hinted.add(key);
+    this._say(t(text), W / 2, 130, 20, 1.8);
+  }
+
+  // ---------------------------------------------------------- bosses
+
+  _bossStart() {
+    const kind = BOSSES[this.bossN % BOSSES.length];
+    const round = Math.floor(this.bossN / BOSSES.length);
+    this.bossN++;
+    const [w, h] = BOSS_BOX[kind];
+    const hp = { easy: 4, normal: 5, hard: 6 }[this.level] + BOSSES.indexOf(kind) + round * 2;
+    this.boss = {
+      boss: true, kind, x: W + 90, home: W - 105, w, h, hp, max: hp, lift: kind === 'owl' ? 95 : 0,
+      age: 0, hit: 0, ready: false, mode: 'enter', t: 0, attack: 0, attackIn: 1.4, queue: [],
+    };
+    const text = t('tr.boss.' + kind);
+    this._say(text, W / 2, 140, Math.min(20, Math.floor(1100 / text.length)), 2.6);
+    this.sounds.roar();
+    this.fx('wave');
+    if (this.me.balls < 5) {
+      this.me.balls = Math.min(MAX_BALLS, 5);
+      this._say(t('tr.refill'), ME_X + 20, GROUND - 90, 14, 1.4);
+    }
+    this.ballIn = 2;
+  }
+
+  // Something a boss sends at the trainer
+  _send(type, x) {
+    const d = THINGS[type];
+    const o = { type, x, w: d.w, h: d.h, age: 0, phase: rnd(0, 6), thrown: true };
+    if (type === 'root') o.warn = 0.55;
+    this.things.push(o);
+    if (type === 'gust') this._hint('gust', 'tr.stayLow');
+  }
+
+  _bossStep(dt, dx, meBox) {
+    const b = this.boss, me = this.me;
+    b.age += dt;
+    b.hit = Math.max(0, b.hit - dt);
+    const angry = b.hp <= b.max / 2;
+    // capture balls to pick up now and then
+    this.ballIn -= dt;
+    if (this.ballIn <= 0) {
+      this.ballIn = rnd(1.8, 2.8);
+      if (me.balls < MAX_BALLS) this.items.push({ x: W + 20, y: GROUND - rnd(40, 115), age: 0 });
+    }
+    b.queue = b.queue.filter((q) => {
+      q.in -= dt;
+      if (q.in > 0) return true;
+      this._send(q.type, q.x ?? b.x - 40);
+      return false;
+    });
+    if (b.kind === 'owl') b.lift = 95 + Math.sin(b.age * 2) * 12;
+    if (b.mode === 'enter') {
+      b.x -= 150 * dt;
+      if (b.x <= b.home) { b.x = b.home; b.mode = 'idle'; b.ready = true; }
+    } else if (b.mode === 'idle') {
+      b.attackIn -= dt * (angry ? 1.3 : 1) * (this.level === 'easy' ? 0.85 : this.level === 'hard' ? 1.15 : 1);
+      if (b.attackIn <= 0) this._bossAttack(b, angry);
+    } else if (b.mode === 'warn') {
+      // the boar scrapes its hoof: it will charge
+      b.t -= dt;
+      if (b.t <= 0) { b.mode = 'charge'; b.ready = false; this.sounds.roar(); }
+    } else if (b.mode === 'charge') {
+      b.x -= (430 + this.speed * 0.3) * dt;
+      if (b.x < -90) { b.x = W + 90; b.mode = 'enter'; b.attackIn = 1.2; }
+    }
+    const box = { x: b.x - b.w / 2 + 6, y: GROUND - b.lift - b.h + 6, w: b.w - 12, h: b.h - 6 };
+    if (me.inv <= 0 && overlap(meBox, box)) this._ouch(b);
+  }
+
+  _bossAttack(b, angry) {
+    const p = b.attack++ % (angry ? 4 : 3);
+    const later = (type, secs, x) => b.queue.push({ type, in: secs, x });
+    let wait = 2;
+    if (b.kind === 'boulder') {
+      // rolls boulders: one, a big one, two, and when angry three
+      if (p === 0) this._send('boulder', b.x - 40);
+      else if (p === 1) { this._send('bigBoulder', b.x - 40); wait = 2.2; } else if (p === 2) { this._send('boulder', b.x - 40); later('boulder', 1.15); wait = 3; } else {
+        this.shake = 0.4;
+        this._send('boulder', b.x - 40); later('boulder', 1.1); later('bigBoulder', 2.3);
+        wait = 3.8;
+      }
+    } else if (b.kind === 'owl') {
+      // gusts at head height (stay low) and darts along the path (jump)
+      if (p === 0) this._send('gust', b.x - 40);
+      else if (p === 1) this._send('dart', b.x - 40);
+      else if (p === 2) { this._send('gust', b.x - 40); later('dart', 1.05); wait = 2.8; } else { this._send('dart', b.x - 40); later('dart', 1.05); later('gust', 2.1); wait = 3.6; }
+    } else if (b.kind === 'hog') {
+      // sparks along the path, and charges right past the trainer: jump over it
+      if (p === 0) { this._send('spark', b.x - 40); wait = 1.7; } else if (p === 2) { this._send('spark', b.x - 40); later('spark', 1.0); wait = 2.6; } else {
+        b.mode = 'warn';
+        b.t = angry ? 0.75 : 1.0;
+        this.sounds.warn();
+        this._say(t('tr.jumpIt'), b.x, GROUND - 80, 18, 1);
+        wait = 1.2;
+      }
+    } else {
+      // roots break out of the path: far away, close by, and in rows
+      if (p === 0) this._send('root', b.x - 50);
+      else if (p === 1) { this._send('root', b.x - 50); later('root', 1.1); wait = 2.8; } else if (p === 2) { this._send('root', ME_X + this.speed * 1.25); wait = 1.9; } else {
+        this._send('root', b.x - 50); later('root', 1.0); later('root', 2.0);
+        wait = 3.6;
+      }
+    }
+    b.attackIn = wait;
+  }
+
+  _bossHit() {
+    const b = this.boss;
+    if (!b) return;
+    b.hp--;
+    b.hit = 0.15;
+    this.score += 20;
+    this.sounds.bossHit();
+    this._sparkle(b.x - 10, GROUND - b.lift - b.h / 2, 10, '#ffffff');
+    if (b.hp === Math.floor(b.max / 2)) { this.sounds.roar(); this.shake = 0.3; }
+    if (b.hp > 0) return;
+    // caught!
+    const pts = 500 + 250 * (this.bossN - 1);
+    this.score += pts;
+    this.caught++;
+    b.done = true;
+    this.catches.push({ x: b.x, y: GROUND - 16, left: 1.6, type: 'boss', big: true });
+    this._say(t('tr.bossCaught'), W / 2, 110, 26, 2);
+    this._say(`+${pts}`, b.x, GROUND - 90, 20, 1.4);
+    this.me.hearts = Math.min(MAX_HEARTS, this.me.hearts + 1);
+    this.sounds.caught();
+    this.fx('boom');
+    this.shake = 0.4;
+    for (const o of this.things) if (o.thrown) { o.done = true; this._sparkle(o.x, GROUND - 15, 6, '#ffd84d'); }
+    this.boss = null;
+    this.bossAt = Math.floor(this.dist / 40) + BOSS_EVERY;
+    this.nextIn = 1.8;
+  }
 
   _catch(o) {
     const d = THINGS[o.type];
@@ -538,12 +732,13 @@ export class RunnerGame {
 
   _ouch(o) {
     const me = this.me;
+    if (this.screen !== 'play') return;
     me.hearts--;
     me.inv = 1.5;
     this.shake = 0.5;
     this.sounds.bump();
     this._sparkle(ME_X + 10, me.y - 20, 10, '#ff6b7a');
-    if (THINGS[o.type].wild) o.done = true;      // the creature runs off
+    if (THINGS[o.type]?.wild) o.done = true;     // the creature runs off
     if (me.hearts > 0) { this.fx('hit'); return; }
     this.fx('over');
     const bests = this._bests();
@@ -633,10 +828,12 @@ export class RunnerGame {
       } else this._ball(i.x, y, 9);
     }
     for (const o of this.things) if (!o.gone) this._thing(o);
+    if (this.boss) this._drawBoss(this.boss);
     for (const c of this.catches) {
       // the ball wobbles three times, then it's caught
-      const wob = c.left > 0 ? Math.sin(c.left * 18) * 0.35 * c.left : 0;
-      g.save(); g.translate(c.x, c.y); g.rotate(wob); this._ball(0, 0, 10); g.restore();
+      const wob = c.left > 0 ? Math.sin(c.left * 18) * 0.35 * Math.min(1, c.left) : 0;
+      const r = c.big ? 16 : 10;
+      g.save(); g.translate(c.x, c.y - (r - 10)); g.rotate(wob); this._ball(0, 0, r); g.restore();
     }
     for (const b of this.shots) this._ball(b.x, b.y, 7);
     if (!(this.me.inv > 0 && Math.floor(this.me.inv * 10) % 2)) this._trainer();
@@ -688,6 +885,14 @@ export class RunnerGame {
     this._ball(W - 74, 24, 9);
     this._text(`× ${me.balls}`, W - 82 + 60, 31, 20);
     if (this.caught) { this.g.textAlign = 'right'; this._text(t('tr.caughtN', { n: this.caught }), W - 22, 56, 14); }
+    const b = this.boss;
+    if (b) {
+      const g = this.g;
+      g.fillStyle = '#1d3b1faa'; g.fillRect(W / 2 - 110, 16, 220, 9);
+      g.fillStyle = b.hp <= b.max / 2 ? '#ff2a5a' : '#ff5a3c'; g.fillRect(W / 2 - 110, 16, 220 * Math.max(0, b.hp / b.max), 9);
+      g.textAlign = 'center';
+      this._text(t('tr.name.' + b.kind), W / 2, 42, 14);
+    }
   }
 
   _heart(x, y, r, color) {
@@ -794,6 +999,79 @@ export class RunnerGame {
       g.fillStyle = '#fff7e8'; this._circle(-3, -10, 8);
       g.save(); g.scale(-1, 1); this._eyes(5, -18, 3.4); g.restore();
       g.fillStyle = '#f7a8b8'; this._circle(-9, -12, 2.5);
+    } else if (o.type === 'fence') {
+      g.fillStyle = '#a8743f';
+      for (const x of [-o.w / 2, -3, o.w / 2 - 6]) g.fillRect(x, -o.h - 4, 6, o.h + 4);
+      g.fillStyle = '#c8955a';
+      g.fillRect(-o.w / 2, -o.h + 2, o.w, 5); g.fillRect(-o.w / 2, -o.h / 2 + 1, o.w, 5);
+    } else if (o.type === 'flyer') {
+      // Flitwing: a small green bird flying at head height
+      const f = Math.sin(o.age * 18) * 0.8;
+      g.translate(0, -11);
+      this._poly('#7cc96a', [2, -2, 12, -10 - f * 10, 16, -2]);                 // far wing
+      g.fillStyle = '#5fb84f'; g.beginPath(); g.ellipse(0, 0, 13, 9, 0, 0, 6.2832); g.fill();
+      this._poly('#5fb84f', [10, -2, 20, -6, 18, 3]);                           // tail
+      this._poly('#f2c94c', [-12, -2, -19, 1, -12, 3]);                         // beak
+      g.fillStyle = '#d9f2c4'; g.beginPath(); g.ellipse(-2, 3, 7, 4, 0, 0, 6.2832); g.fill();
+      this._poly('#8fd97a', [0, -2, -6, -12 - f * 12, 8, -3]);                  // near wing
+      g.save(); g.scale(-1, 1); this._eyes(0, -3, 2.6); g.restore();
+    } else if (o.type === 'mole') {
+      // Burrowbug: a little digger peeking out of its hole
+      const up = this._up(o);
+      g.save();
+      g.beginPath(); g.rect(-20, -60, 40, 60); g.clip();
+      g.translate(0, (1 - up) * 30);
+      g.fillStyle = '#8a6a9e'; g.beginPath(); g.ellipse(0, -15, 13, 16, 0, 0, 6.2832); g.fill();
+      g.fillStyle = '#c9b3d6'; g.beginPath(); g.ellipse(-3, -10, 7, 8, 0, 0, 6.2832); g.fill();
+      this._poly('#f2c94c', [-12, -14, -18, -12, -12, -10]);                    // little drill nose
+      g.save(); g.scale(-1, 1); this._eyes(3, -21, 2.6); g.restore();
+      g.fillStyle = '#ffffff'; g.fillRect(-11, -29, 4, 3); g.fillRect(-4, -31, 4, 3);
+      g.restore();
+      g.fillStyle = '#8b6a3e'; g.beginPath(); g.ellipse(0, 0, 19, 6, 0, Math.PI, 0); g.fill();
+      g.fillStyle = '#6e5230'; g.beginPath(); g.ellipse(0, 1, 13, 3, 0, 0, 6.2832); g.fill();
+    } else if (o.type === 'boulder' || o.type === 'bigBoulder') {
+      const r = o.h / 2;
+      g.translate(0, -r);
+      g.rotate(-o.age * (this.speed + 100) / r);
+      g.fillStyle = '#7d7466'; this._circle(0, 0, r);
+      g.fillStyle = '#968c7c'; this._circle(-r * 0.3, -r * 0.3, r * 0.45);
+      g.strokeStyle = '#5a5248'; g.lineWidth = 2;
+      g.beginPath(); g.moveTo(-r * 0.6, r * 0.2); g.lineTo(0, 0); g.lineTo(r * 0.5, r * 0.5); g.moveTo(0, 0); g.lineTo(r * 0.3, -r * 0.7); g.stroke();
+    } else if (o.type === 'gust') {
+      g.translate(0, -o.h / 2);
+      g.strokeStyle = '#ffffffdd'; g.lineWidth = 3; g.lineCap = 'round';
+      for (const [dy, r] of [[-6, 9], [4, 12], [0, 5]]) {
+        g.beginPath(); g.arc(0, dy, r, o.age * 10, o.age * 10 + 4.2); g.stroke();
+      }
+      g.beginPath(); g.moveTo(4, -9); g.lineTo(24, -9); g.moveTo(8, 8); g.lineTo(30, 8); g.stroke();
+      g.lineCap = 'butt';
+    } else if (o.type === 'dart') {
+      // a big feather sliding along the path
+      this._poly('#e8d6b8', [-16, -5, 14, -12, 14, 0]);
+      this._poly('#c8ad86', [-16, -5, 14, -6, 14, 0]);
+      g.strokeStyle = '#7a5a34'; g.lineWidth = 1.5; g.beginPath(); g.moveTo(-16, -5); g.lineTo(20, -6); g.stroke();
+    } else if (o.type === 'spark') {
+      g.translate(0, -10);
+      g.fillStyle = '#fff36b66'; this._circle(0, 0, 13 + Math.sin(o.age * 30) * 2);
+      g.fillStyle = '#ffe24a'; this._circle(0, 0, 8);
+      g.strokeStyle = '#ffffff'; g.lineWidth = 2;
+      g.beginPath();
+      for (let i = 0; i < 4; i++) { const a = o.age * 9 + i * 1.57; g.moveTo(Math.cos(a) * 6, Math.sin(a) * 6); g.lineTo(Math.cos(a + 0.4) * 14, Math.sin(a + 0.4) * 14); }
+      g.stroke();
+    } else if (o.type === 'root') {
+      const h = this._h(o);
+      if (o.warn > 0) {
+        // cracks and jumping dirt: something is coming
+        g.strokeStyle = '#6e4520'; g.lineWidth = 2;
+        g.beginPath(); g.moveTo(-14, 2); g.lineTo(-4, -1); g.lineTo(2, 3); g.lineTo(13, 0); g.stroke();
+        g.fillStyle = '#8b6a3e';
+        for (let i = 0; i < 3; i++) this._circle(-8 + i * 8, -3 - Math.abs(Math.sin(o.age * 14 + i)) * 6, 2);
+      } else {
+        this._poly('#5a7a2a', [-12, 0, -4, -h, 0, -h * 0.4, 5, -h * 0.9, 12, 0]);
+        this._poly('#7a9a3a', [-6, 0, -3, -h * 0.8, 2, 0]);
+        g.fillStyle = '#e8e0c0';
+        for (const [x, y] of [[-8, 0.4], [6, 0.55], [-2, 0.75]]) this._poly('#e8e0c0', [x, -h * y, x - 5, -h * y + 2, x, -h * y + 4]);
+      }
     } else {
       // Shellroll: a little blue armoured creature that curls up and rolls
       // The shell spins around its own middle; the face stays upright on it
@@ -808,6 +1086,75 @@ export class RunnerGame {
       g.fillStyle = '#5b8be6'; g.beginPath(); g.ellipse(-4, -2, 7, 6, 0, 0, 6.2832); g.fill();   // face patch
       g.scale(-1, 1);
       this._eyes(3.5, -3, 2.6);
+    }
+    g.restore();
+  }
+
+  // Bosses (original creatures), all facing left towards the trainer
+  _drawBoss(b) {
+    const g = this.g;
+    const c = (normal) => (b.hit > 0 ? '#ffffff' : normal);
+    const step = Math.sin(b.age * (b.mode === 'charge' ? 22 : 6));
+    g.save();
+    g.translate(b.x, GROUND - b.lift);
+    if (b.kind !== 'owl') { g.fillStyle = '#00000022'; g.beginPath(); g.ellipse(0, 0, b.w * 0.55, 6, 0, 0, 6.2832); g.fill(); }
+    if (b.kind === 'boulder') {
+      // Boulderback: a big tortoise with a shell of rocks
+      g.fillStyle = c('#7a8a5a');
+      for (const x of [-22, 18]) g.fillRect(x - 6, -14 + Math.max(0, step * (x < 0 ? 4 : -4)), 12, 14);   // legs
+      g.beginPath(); g.ellipse(-36, -22, 13, 11, 0, 0, 6.2832); g.fill();                                // head
+      g.fillStyle = c('#8a7f6e'); g.beginPath(); g.ellipse(0, -18, 36, 28, 0, Math.PI, 0); g.fill();       // shell
+      g.fillStyle = '#a69b88';
+      for (const [x, y, r] of [[-16, -26, 9], [4, -34, 10], [20, -22, 8], [-2, -20, 7]]) this._circle(x, y, r);
+      g.fillStyle = '#6e6456'; g.fillRect(-36, -20, 72, 4);
+      g.save(); g.scale(-1, 1); this._eyes(0, -25, 3.5); g.restore();
+      g.fillStyle = '#1d1d1f'; g.fillRect(-48, -18, 8, 1.5);                                             // mouth
+    } else if (b.kind === 'owl') {
+      // Galeowl: a large grey owl beating up the wind
+      const f = Math.sin(b.age * 7);
+      this._poly(c('#7d8796'), [6, -30, 46, -50 - f * 18, 40, -18]);
+      g.fillStyle = c('#9aa4b2'); g.beginPath(); g.ellipse(0, -24, 24, 26, 0, 0, 6.2832); g.fill();
+      g.fillStyle = c('#dde3ea'); g.beginPath(); g.ellipse(-6, -18, 13, 17, 0, 0, 6.2832); g.fill();
+      this._poly(c('#9aa4b2'), [-16, -44, -12, -60, -4, -46]);
+      this._poly(c('#9aa4b2'), [4, -46, 10, -60, 14, -44]);                         // ear tufts
+      g.fillStyle = '#f4e9c8'; this._circle(-12, -32, 8); this._circle(4, -32, 8);
+      g.fillStyle = '#1d1d1f'; this._circle(-14, -32, 4); this._circle(2, -32, 4);
+      g.fillStyle = '#ffffff'; this._circle(-15, -33, 1.4); this._circle(1, -33, 1.4);
+      this._poly('#f2a33a', [-8, -26, -2, -26, -6, -18]);                          // beak
+      this._poly(c('#b6bfcb'), [-4, -24, -42, -36 + f * 18, -30, -10]);            // near wing
+      g.fillStyle = '#f2a33a'; g.fillRect(-12, -1, 4, 6); g.fillRect(2, -1, 4, 6); // feet
+    } else if (b.kind === 'hog') {
+      // Voltboar: a sturdy boar with a crackling yellow mane
+      const warn = b.mode === 'warn';
+      if (warn) { g.translate(rnd(-1.5, 1.5), 0); g.fillStyle = '#d9c09066'; for (let i = 0; i < 3; i++) this._circle(30 + i * 8, -6 - i * 3, 6 + Math.random() * 4); }
+      g.fillStyle = c('#b0703a');
+      for (const x of [-20, -8, 12, 22]) g.fillRect(x - 4, -14 + (x % 20 ? step : -step) * 3, 8, 14);
+      g.beginPath(); g.ellipse(0, -24, 32, 18, 0, 0, 6.2832); g.fill();
+      g.beginPath(); g.ellipse(-30, -24, 14, 12, 0, 0, 6.2832); g.fill();          // head
+      g.fillStyle = c('#d48a52'); g.beginPath(); g.ellipse(-42, -20, 6, 5, 0, 0, 6.2832); g.fill();   // snout
+      g.fillStyle = '#5a3a22'; this._circle(-44, -21, 1.3); this._circle(-41, -21, 1.3);
+      this._poly('#fff7e0', [-38, -16, -46, -24, -36, -20]);                        // tusk
+      this._poly('#ffe24a', [-24, -38, -18, -50, -12, -40, -4, -52, 2, -40, 10, -50, 14, -38, 24, -46, 26, -34]);   // mane
+      g.fillStyle = warn ? '#ff3a3a' : '#1d1d1f'; this._circle(-32, -29, 2.6);
+      this._poly(c('#8a5428'), [-24, -36, -18, -44, -16, -34]);                     // ear
+      this._poly(c('#b0703a'), [30, -28, 40, -34, 36, -24]);                        // tail
+    } else {
+      // Thornvine: a flower creature on thorny vines, rooted in the path
+      const sway = Math.sin(b.age * 2) * 4;
+      g.strokeStyle = '#4a7a2a'; g.lineWidth = 7; g.lineCap = 'round';
+      g.beginPath(); g.moveTo(0, 0); g.quadraticCurveTo(10 + sway, -30, sway, -52); g.stroke();
+      g.lineWidth = 4;
+      for (const s of [-1, 1]) { g.beginPath(); g.moveTo(0, -4); g.quadraticCurveTo(s * 26, -10, s * 30 + sway, -30); g.stroke(); }
+      g.lineCap = 'butt';
+      this._poly(c('#5fa64f'), [-4, -24, -26, -34, -10, -20]);
+      this._poly(c('#5fa64f'), [6, -30, 28, -40, 12, -24]);                         // leaves
+      g.fillStyle = c('#e94a6a');
+      for (let i = 0; i < 6; i++) { const a = i * 1.047 + b.age * 0.5; this._circle(sway + Math.cos(a) * 13, -58 + Math.sin(a) * 13, 9); }
+      g.fillStyle = c('#ffd84d'); this._circle(sway, -58, 11);
+      g.save(); g.translate(sway, 0); g.scale(-1, 1); this._eyes(4, -60, 2.8); g.restore();
+      g.fillStyle = '#7a3a1a'; g.fillRect(sway - 5, -53, 6, 1.5);
+      g.fillStyle = '#e8e0c0';
+      for (const [x, y] of [[6, -18], [-4, -38], [12, -40]]) this._poly('#e8e0c0', [x, y, x + 5, y - 2, x, y - 4]);
     }
     g.restore();
   }

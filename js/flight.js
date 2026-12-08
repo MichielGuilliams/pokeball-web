@@ -6,7 +6,7 @@
 // The sensor can sit in the ball at any angle, so the player shows once which
 // way is right (saved). Every game starts with "hold it comfortably and press":
 // that position is the middle.
-import { t, getLang } from './i18n.js?v=6e8efe4d';
+import { t, getLang } from './i18n.js?v=fb4f8179';
 
 const W = 360, H = 640;                 // game world; scaled to the screen
 const FULL_TILT = 22 * Math.PI / 180;   // this much tilt = full speed
@@ -24,9 +24,20 @@ const ENEMIES = {
   drone: { r: 14, hp: 1, points: 20, vy: 90 },
   jet: { r: 15, hp: 2, points: 30, vy: 150 },
   bomber: { r: 26, hp: 6, points: 60, vy: 40 },
+  wisp: { r: 15, hp: 2, points: 35, vy: 55 },       // spirals down, puffs a ring of gusts
+  stinger: { r: 13, hp: 2, points: 40, vy: 130 },   // hovers, then dashes at the plane
+  blob: { r: 22, hp: 4, points: 50, vy: 42 },       // splits in two when caught
+  blobling: { r: 11, hp: 1, points: 15, vy: 85 },
+  owl: { r: 17, hp: 3, points: 45, vy: 120 },       // stops, fires bursts, flies off
   boss: { r: 62, hp: 45, points: 500, vy: 45 },
 };
+// Every 5th wave a boss, in this order (then round again, tougher)
+const BOSSES = ['skyrex', 'storm', 'hive', 'frost'];
+const BOSS_HP = { skyrex: 1, storm: 0.9, hive: 1, frost: 1.1 };
 const PLAYER_SPEED = 330;
+// ?debug&wave=10 starts at that wave (to try the bosses)
+const PARAMS = new URLSearchParams(location.search);
+const START_WAVE = PARAMS.has('debug') ? Math.max(0, (parseInt(PARAMS.get('wave'), 10) || 1) - 1) : 0;
 
 // ------------------------------------------------------------ small helpers
 
@@ -124,6 +135,8 @@ class Sounds {
   pop() { this.tone('sawtooth', 260, 50, 0.25, 0.09); }
   boom() { this.tone('sawtooth', 140, 30, 0.7, 0.16); }
   power() { this.tone('triangle', 500, 1300, 0.25, 0.12); }
+  zap() { this.tone('sawtooth', 1800, 90, 0.3, 0.07); }
+  dash() { this.tone('square', 220, 900, 0.18, 0.04); }
 
   setMuted(m) { this.muted = m; store.set(KEY_MUTE, m ? '1' : '0'); }
   close() { this.ctx?.close().catch(() => {}); this.ctx = null; }
@@ -427,8 +440,9 @@ export class FlightGame {
     this.bits = [];
     this.texts = [];
     this.catches = [];     // little balls closing where something was caught
+    this.zaps = [];        // lightning columns: a warning first, then the strike
     this.score = 0;
-    this.wave = 0;
+    this.wave = START_WAVE;
     this.toSpawn = [];
     this.spawnIn = 0;
     this.waveIn = 1.2;
@@ -445,30 +459,69 @@ export class FlightGame {
   _nextWave() {
     this.wave++;
     const w = this.wave, list = [];
+    const boss = BOSSES[(w / 5 - 1) % BOSSES.length];
     if (w % 5 === 0) {
-      list.push('boss');
+      list.push({ type: 'boss', kind: boss });
     } else {
+      // Which creatures can come: more kinds the further you get
+      const pool = [['balloon', Math.max(0.8, 4 - w * 0.3)]];
+      if (w >= 2) pool.push(['drone', 3]);
+      if (w >= 3) pool.push(['jet', 2.5], ['wisp', 1.5]);
+      if (w >= 4) pool.push(['bomber', 1], ['stinger', 1.5]);
+      if (w >= 6) pool.push(['blob', 1.2]);
+      if (w >= 7) pool.push(['owl', 1.3]);
+      const total = pool.reduce((s, p) => s + p[1], 0);
+      const pick = () => {
+        let r = Math.random() * total;
+        for (const [type, n] of pool) { r -= n; if (r <= 0) return type; }
+        return pool[0][0];
+      };
       const n = Math.round((5 + w * 2) * (this.cfg.rate > 1 ? 1.2 : 1));
-      for (let i = 0; i < n; i++) {
-        const r = Math.random();
-        list.push(w >= 4 && r < 0.12 ? 'bomber' : w >= 3 && r < 0.35 ? 'jet' : w >= 2 && r < 0.65 ? 'drone' : 'balloon');
+      for (let i = 0; i < n; i++) list.push({ type: pick() });
+      // Now and then a flock flying in formation
+      if (w >= 3 && Math.random() < 0.6) {
+        const v = Math.random() < 0.5;
+        const type = v ? (w >= 5 ? 'jet' : 'balloon') : (w >= 6 ? 'wisp' : 'drone');
+        const flock = [0, 1, 2, 3, 4].map((i) => (v
+          ? { type, x: W / 2 + (i - 2) * 48, y: -30 - Math.abs(i - 2) * 34, gap: 0 }
+          : { type, x: 50 + i * 65, y: -30, gap: 0 }));
+        flock[4].gap = 1.4;
+        list.splice(Math.floor(Math.random() * list.length), 0, ...flock);
       }
     }
     this.toSpawn = list;
     this.spawnIn = 0.6;
-    this._say(w % 5 === 0 ? t('fl.boss') : t('fl.wave', { n: w }), W / 2, H * 0.36, 26, 1.8);
+    const text = w % 5 === 0 ? t(boss === 'skyrex' ? 'fl.boss' : 'fl.boss.' + boss) : t('fl.wave', { n: w });
+    this._say(text, W / 2, H * 0.36, Math.min(26, Math.floor(560 / text.length)), 1.8);
     if (w > 1) this.fx('wave');
   }
 
-  _spawn(type) {
+  // o: { kind (bosses), x, y } to place it; returns the new creature
+  _spawn(type, o = {}) {
     const d = ENEMIES[type];
     const tough = 1 + Math.floor((this.wave - 1) / 5) * (type === 'boss' ? 0.5 : 0.34);
-    this.enemies.push({
-      type, r: d.r, x: type === 'boss' ? W / 2 : rnd(d.r + 8, W - d.r - 8), y: -d.r - 10,
-      hp: Math.max(1, Math.round(d.hp * this.cfg.hp * tough)), max: Math.max(1, Math.round(d.hp * this.cfg.hp * tough)),
+    const hp = Math.max(1, Math.round(d.hp * this.cfg.hp * tough * (type === 'boss' ? BOSS_HP[o.kind] : 1)));
+    const e = {
+      type, kind: o.kind, r: d.r, hp, max: hp,
+      x: o.x ?? (type === 'boss' ? W / 2 : type === 'wisp' ? rnd(65, W - 65) : rnd(d.r + 8, W - d.r - 8)),
+      y: o.y ?? -d.r - 10,
       vy: d.vy * this.cfg.speed * (1 + Math.min(this.wave, 20) * 0.025), vx: 0,
       age: 0, phase: rnd(0, 6.28), shotIn: rnd(1, 2.5), hit: 0, hue: rnd(0, 360),
-    });
+      mode: 0, stopY: rnd(90, 230), attack: 0,
+      points: type === 'boss' ? 500 + 250 * Math.max(0, this.wave / 5 - 1) : d.points,
+    };
+    e.bx = e.x;
+    if (type === 'boss') { e.shotIn = 1.2; e.tx = W / 2; e.moveIn = 1; }
+    this.enemies.push(e);
+    return e;
+  }
+
+  // A helper creature called in by a boss (not too many at a time)
+  _summon(type, x, y) {
+    if (this.enemies.filter((e) => e.type !== 'boss').length >= 6) return null;
+    const e = this._spawn(type, { x: clamp(x, 20, W - 20), y });
+    e.stopY = Math.max(y + 50, rnd(170, 280));
+    return e;
   }
 
   step(dt) {
@@ -477,8 +530,9 @@ export class FlightGame {
     if (this.toSpawn.length) {
       this.spawnIn -= dt;
       if (this.spawnIn <= 0) {
-        this._spawn(this.toSpawn.shift());
-        this.spawnIn = rnd(0.55, 1.15) / cfg.rate / (1 + this.wave * 0.03);
+        const next = this.toSpawn.shift();
+        this._spawn(next.type, next);
+        this.spawnIn = next.gap ?? rnd(0.55, 1.15) / cfg.rate / (1 + this.wave * 0.03);
       }
     } else if (!this.enemies.length) {
       this.waveIn -= dt;
@@ -499,8 +553,29 @@ export class FlightGame {
     if ((this.button || this.keys.has('fire')) && me.cool <= 0) this._fire();
 
     for (const b of this.shots) { b.x += b.vx * dt; b.y += b.vy * dt; }
-    for (const b of this.enemyShots) { b.x += b.vx * dt; b.y += b.vy * dt; }
-    for (const e of this.enemies) this._enemy(e, dt);
+    const shards = [];
+    for (const b of this.enemyShots) {
+      b.age += dt;
+      b.x += b.vx * dt;
+      b.y += b.vy * dt;
+      // ice shards burst into three after a moment
+      if (b.split && b.age >= b.split) {
+        b.gone = true;
+        const a = Math.atan2(b.vy, b.vx), v = Math.hypot(b.vx, b.vy) / this.cfg.speed;
+        for (const d of [-0.55, 0, 0.55]) shards.push([b.x, b.y, a + d, v * 1.1]);
+      }
+    }
+    for (const [x, y, a, v] of shards) this._shoot(x, y, a, v, 'ice');
+    for (const e of this.enemies.slice()) this._enemy(e, dt);
+    // lightning: warn, then strike down the whole column
+    for (const z of this.zaps) {
+      z.warn -= dt;
+      if (z.warn > 0) continue;
+      if (!z.struck) { z.struck = true; this.sounds.zap(); this.shake = Math.max(this.shake, 0.15); }
+      z.strike -= dt;
+      if (z.strike > 0 && Math.abs(me.x - z.x) < 15) this._ouch();
+    }
+    this.zaps = this.zaps.filter((z) => z.warn > 0 || z.strike > 0);
     for (const i of this.items) { i.y += 75 * dt; i.x += Math.sin(i.age * 3) * 25 * dt; i.age += dt; }
 
     // hits
@@ -525,7 +600,7 @@ export class FlightGame {
 
     this.shots = this.shots.filter((b) => !b.gone && b.y > -20 && b.x > -20 && b.x < W + 20);
     this.enemyShots = this.enemyShots.filter((b) => !b.gone && b.y < H + 20 && b.y > -20 && b.x > -20 && b.x < W + 20);
-    this.enemies = this.enemies.filter((e) => !e.dead && e.y < H + e.r + 10);
+    this.enemies = this.enemies.filter((e) => !e.dead && e.y < H + e.r + 10 && e.y > -e.r - 150 && e.x > -e.r - 30 && e.x < W + e.r + 30);
     this.items = this.items.filter((i) => !i.gone && i.y < H + 20);
   }
 
@@ -542,30 +617,198 @@ export class FlightGame {
   _enemy(e, dt) {
     e.age += dt;
     e.hit = Math.max(0, e.hit - dt);
+    if (e.type === 'boss') { this._boss(e, dt); return; }
     const me = this.me;
-    if (e.type === 'boss') {
-      if (e.y < 120) e.y += e.vy * dt;
-      e.x = W / 2 + Math.sin(e.age * 0.8) * (W / 2 - e.r - 10);
-    } else {
-      e.y += e.vy * dt;
-      if (e.type === 'balloon') e.x += Math.sin(e.age * 1.5 + e.phase) * 18 * dt;
-      if (e.type === 'drone') e.x += Math.cos(e.age * 3 + e.phase) * 120 * dt;
-      if (e.type === 'jet') {
+    switch (e.type) {
+      case 'balloon': e.y += e.vy * dt; e.x += Math.sin(e.age * 1.5 + e.phase) * 18 * dt; break;
+      case 'drone': e.y += e.vy * dt; e.x += Math.cos(e.age * 3 + e.phase) * 120 * dt; break;
+      case 'jet':
+        e.y += e.vy * dt;
         e.vx += (clamp((me.x - e.x) * 1.2, -90, 90) - e.vx) * Math.min(1, dt * 2);
         e.x += e.vx * dt;
-      }
-      e.x = clamp(e.x, e.r, W - e.r);
+        break;
+      case 'wisp': e.y += e.vy * dt; e.x = e.bx + Math.sin(e.age * 2.4 + e.phase) * 42; break;
+      case 'blob': e.y += e.vy * dt; e.x += Math.sin(e.age * 0.9 + e.phase) * 30 * dt; break;
+      case 'blobling':
+        e.y += e.vy * dt;
+        e.x += e.vx * dt;
+        if ((e.x < e.r && e.vx < 0) || (e.x > W - e.r && e.vx > 0)) e.vx = -e.vx;
+        break;
+      case 'stinger':
+        // come in, hover and buzz (a warning), then dash where the plane was
+        if (e.mode === 0) {
+          e.y += e.vy * dt;
+          if (e.y >= e.stopY) { e.mode = 1; e.wait = 0.85; }
+        } else if (e.mode === 1) {
+          e.wait -= dt;
+          if (e.wait <= 0) {
+            const a = Math.atan2(me.y - e.y, me.x - e.x), v = 360 * this.cfg.speed;
+            e.vx = Math.cos(a) * v;
+            e.dvy = Math.sin(a) * v;
+            e.mode = 2;
+            this.sounds.dash();
+          }
+        } else { e.x += e.vx * dt; e.y += e.dvy * dt; }
+        return;
+      case 'owl':
+        // fly in, stay a while firing bursts, then fly off to the side
+        if (e.mode === 0) {
+          e.y += e.vy * dt;
+          if (e.y >= Math.min(e.stopY, 190)) { e.mode = 1; e.wait = 2.8; e.shotIn = 0.5; }
+        } else if (e.mode === 1) {
+          e.wait -= dt;
+          e.x += Math.sin(e.age * 2) * 25 * dt;
+          if (e.wait <= 0) { e.mode = 2; e.vx = e.x < W / 2 ? -170 : 170; }
+        } else { e.x += e.vx * dt; e.y -= 40 * dt; return; }
+        break;
+      default: e.y += e.vy * dt;    // bomber
     }
-    const shoots = { bomber: 1.8, boss: 1.1, jet: 3 }[e.type];
-    if (!shoots || e.y < 20 || e.y > H * 0.6) return;
+    e.x = clamp(e.x, e.r, W - e.r);
+    const every = { bomber: 1.8, jet: 3, wisp: 3.2, owl: 0.9 }[e.type];
+    if (!every || e.y < 20 || e.y > H * 0.6 || (e.type === 'owl' && e.mode !== 1)) return;
     e.shotIn -= dt * this.cfg.shots;
     if (e.shotIn > 0) return;
-    e.shotIn = shoots * rnd(0.8, 1.3);
-    const speed = 150 * this.cfg.speed;
-    const aim = Math.atan2(me.y - e.y, me.x - e.x);
-    const angles = e.type === 'boss' ? [-0.5, -0.25, 0, 0.25, 0.5] : [0];
-    const fire = e.type !== 'jet';      // dragons breathe fire, the falcon makes gusts
-    for (const a of angles) this.enemyShots.push({ x: e.x, y: e.y + e.r * 0.6, vx: Math.cos(aim + a) * speed, vy: Math.sin(aim + a) * speed, fire });
+    e.shotIn = every * rnd(0.8, 1.3);
+    const aim = this._aim(e);
+    if (e.type === 'wisp') this._ring(e.x, e.y, 6, 100, 'gust', e.age);
+    else if (e.type === 'owl') for (const d of [-0.14, 0, 0.14]) this._shoot(e.x, e.y + 10, aim + d, 190, 'feather');
+    else this._shoot(e.x, e.y + e.r * 0.6, aim, 150, e.type === 'jet' ? 'gust' : 'fire');   // dragons breathe fire, the falcon makes gusts
+    this.sounds.enemyShot();
+  }
+
+  _aim(e) { return Math.atan2(this.me.y - e.y, this.me.x - e.x); }
+
+  // One enemy shot: angle a, speed in px/s (scaled by the level)
+  _shoot(x, y, a, speed, kind, more) {
+    const v = speed * this.cfg.speed;
+    this.enemyShots.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, kind, age: 0, ...more });
+  }
+
+  _ring(x, y, n, speed, kind, turn = 0) {
+    for (let i = 0; i < n; i++) this._shoot(x, y, turn + (i / n) * 6.2832, speed, kind);
+  }
+
+  _fan(e, n, step, speed, kind, more) {
+    const aim = this._aim(e);
+    for (let i = 0; i < n; i++) this._shoot(e.x, e.y + e.r * 0.6, aim + (i - (n - 1) / 2) * step, speed, kind, more);
+  }
+
+  // Bosses: each has its own way of moving and its own attacks. Below half
+  // health they get angry: faster, with an extra attack.
+  _boss(e, dt) {
+    const me = this.me, angry = e.hp <= e.max / 2;
+    if (angry && !e.angry) {
+      e.angry = true;
+      this._say('!!', e.x, e.y - e.r, 28, 0.9);
+      this.shake = Math.max(this.shake, 0.3);
+    }
+    const span = W / 2 - e.r - 10;
+    // coming in from the top
+    if (!e.inPlace) {
+      e.y += e.vy * dt;
+      if (e.y >= 120) { e.inPlace = true; e.t0 = e.age; }
+      return;
+    }
+    const t = e.age - e.t0;
+    if (e.kind === 'storm') {
+      // darts to a new spot, waits, darts again
+      e.moveIn -= dt;
+      if (e.moveIn <= 0) { e.tx = rnd(e.r, W - e.r); e.moveIn = rnd(1.2, 2.2) / (angry ? 1.5 : 1); }
+      e.x += (e.tx - e.x) * Math.min(1, dt * 4);
+      e.y = 120 + Math.sin(t * 3) * 6;
+    } else if (e.kind === 'hive') {
+      e.x = W / 2 + Math.sin(t * 0.6) * span;        // a figure eight
+      e.y = 120 + Math.sin(t * 1.2) * 25;
+    } else if (e.kind === 'frost') {
+      e.x = W / 2 + Math.sin(t * 0.5) * span;
+      e.y = 120 + (1 - Math.cos(t * 0.4)) * 50;      // swoops down now and then
+    } else {
+      e.x = W / 2 + Math.sin(t * (angry ? 1.1 : 0.8)) * span;
+    }
+
+    // a stream of shots that keeps turning (hive) or icicles falling (frost)
+    if (e.stream) {
+      const s = e.stream;
+      s.left -= dt;
+      s.t -= dt;
+      while (s.t <= 0 && s.left > 0) {
+        s.t += s.every;
+        if (s.kind === 'icicle') this._shoot(rnd(12, W - 12), -10, Math.PI / 2, 230, 'icicle');
+        else for (let k = 0; k < s.arms; k++) this._shoot(e.x, e.y + 20, s.a + (k * 6.2832) / s.arms, 150, 'sting');
+        s.a += s.step;
+      }
+      if (s.left <= 0) e.stream = null;
+    }
+
+    e.shotIn -= dt * (0.5 + 0.5 * this.cfg.shots) * (angry ? 1.3 : 1);
+    if (e.shotIn > 0) return;
+    const n = angry ? 4 : 3;
+    const p = e.attack++ % n;
+    let wait = 1.2;
+    if (e.kind === 'skyrex') {
+      // fire fans at the plane, a wide rain of fire, and when angry a ring + helpers
+      if (p < 2) { this._fan(e, 5, 0.25, 150, 'fire'); wait = 1.1; } else if (p === 2) {
+        for (let i = 0; i < 9; i++) this._shoot(e.x, e.y + 40, Math.PI / 2 + (i - 4) * 0.24, 120, 'fire');
+        wait = 1.6;
+      } else {
+        this._ring(e.x, e.y, 14, 110, 'fire', e.age);
+        if (!e.called) { e.called = true; this._summon('bomber', 40, -30); this._summon('bomber', W - 40, -30); }
+        wait = 1.8;
+      }
+    } else if (e.kind === 'storm') {
+      // lightning columns (one where the plane is), bolt volleys, and when angry: bats + more lightning
+      if (p === 0) {
+        const xs = [me.x];
+        for (let tries = 0; tries < 40 && xs.length < (angry ? 4 : 3); tries++) {
+          const x = rnd(20, W - 20);
+          if (xs.every((o) => Math.abs(o - x) > 50)) xs.push(x);
+        }
+        for (const x of xs) this.zaps.push({ x, warn: 1.0 / this.cfg.speed, strike: 0.3, struck: false });
+        wait = 1.9;
+      } else if (p === 1) {
+        for (const d of [-30, 0, 30]) this._shoot(e.x + d, e.y + 30, Math.PI / 2, 260, 'bolt');
+        wait = 0.9;
+      } else if (p === 2) {
+        this._fan(e, 3, 0.18, 240, 'bolt');
+        wait = 1.2;
+      } else {
+        for (let i = 0; i < 3; i++) this._summon('drone', 60 + i * 120, -20 - i * 25);
+        this.zaps.push({ x: me.x, warn: 0.9 / this.cfg.speed, strike: 0.3, struck: false });
+        wait = 1.6;
+      }
+    } else if (e.kind === 'hive') {
+      // a turning spiral of stingers, calling in stingers, a wide fan
+      if (p === 0) {
+        e.stream = { left: angry ? 2 : 1.4, every: 0.08, t: 0, a: e.age, step: 0.42, arms: angry ? 2 : 1 };
+        wait = 2.4;
+      } else if (p === 1) {
+        this._summon('stinger', e.x - e.r, e.y);
+        this._summon('stinger', e.x + e.r, e.y);
+        wait = 1.3;
+      } else if (p === 2) {
+        this._fan(e, 7, 0.16, 170, 'sting');
+        wait = 1.4;
+      } else {
+        this._ring(e.x, e.y, 16, 120, 'sting', e.age);
+        this._summon('stinger', e.x, e.y + 30);
+        wait = 1.6;
+      }
+    } else {
+      // ice shards that burst, falling icicles, frost rings
+      if (p === 0) { this._fan(e, 3, 0.35, 140, 'ice', { split: 0.7 }); wait = 1.6; } else if (p === 1) {
+        e.stream = { kind: 'icicle', left: 2, every: angry ? 0.12 : 0.18, t: 0, a: 0, step: 0 };
+        wait = 2.6;
+      } else if (p === 2) {
+        this._ring(e.x, e.y, 12, 100, 'ice', e.age);
+        wait = 1.5;
+      } else {
+        this._ring(e.x, e.y, 12, 100, 'ice', e.age);
+        this._ring(e.x, e.y, 12, 70, 'ice', e.age + 0.26);
+        this._fan(e, 1, 0, 140, 'ice', { split: 0.6 });
+        wait = 1.8;
+      }
+    }
+    e.shotIn = wait;
     this.sounds.enemyShot();
   }
 
@@ -574,7 +817,7 @@ export class FlightGame {
     e.hit = 0.09;
     if (e.hp > 0) { this.sounds.tick(); return; }
     e.dead = true;
-    const pts = ENEMIES[e.type].points;
+    const pts = e.points;
     this.score += pts;
     this._say(`+${pts}`, e.x, e.y, 15, 0.8);
     this._sparkle(e.x, e.y, e.type === 'boss' ? 60 : 14, e.r);
@@ -584,12 +827,23 @@ export class FlightGame {
       this.sounds.boom();
       this.fx('boom');
       this.shake = 0.6;
+      // its shots and lightning vanish with it
+      for (const b of this.enemyShots) this._sparkle(b.x, b.y, 2, 4);
+      this.enemyShots = [];
+      this.zaps = [];
       for (const kind of ['heart', 'weapon', 'shield']) this.items.push({ kind, x: e.x + rnd(-50, 50), y: e.y, age: 0 });
       return;
     }
     this.sounds.pop();
     this.fx('kill');
-    if (Math.random() < (e.type === 'bomber' ? 0.6 : 0.13)) {
+    if (e.type === 'blob') {
+      // two little ones pop out
+      for (const s of [-1, 1]) {
+        const b = this._spawn('blobling', { x: clamp(e.x + s * 10, 12, W - 12), y: e.y });
+        b.vx = s * 85 * this.cfg.speed;
+      }
+    }
+    if (Math.random() < ({ bomber: 0.6, owl: 0.3, blob: 0.3 }[e.type] || 0.13)) {
       const r = Math.random();
       this.items.push({ kind: r < 0.35 ? 'weapon' : r < 0.6 ? 'rapid' : r < 0.82 ? 'shield' : 'heart', x: e.x, y: e.y, age: 0 });
     }
@@ -711,18 +965,8 @@ export class FlightGame {
     for (const i of this.items) this._drawItem(i);
     for (const e of this.enemies) this._drawEnemy(e);
     for (const b of this.shots) this._ball(b.x, b.y, 4.5);
-    for (const b of this.enemyShots) {
-      if (b.fire) {
-        g.fillStyle = '#ffcf4d'; this._circle(b.x, b.y, 7);
-        g.fillStyle = '#ff6a1f'; this._circle(b.x, b.y, 5);
-        g.fillStyle = '#fff3c4'; this._circle(b.x - 1.5, b.y - 1.5, 2);
-      } else {
-        g.strokeStyle = '#ffffffcc';
-        g.lineWidth = 2.5;
-        g.beginPath(); g.arc(b.x, b.y, 6, 0.2, Math.PI - 0.2); g.stroke();
-        g.beginPath(); g.arc(b.x, b.y - 4, 4, 0.3, Math.PI - 0.3); g.stroke();
-      }
-    }
+    for (const z of this.zaps) this._drawZap(z);
+    for (const b of this.enemyShots) this._drawShot(b);
     if (this.screen !== 'over') this._drawMe();
     for (const b of this.bits) {
       g.globalAlpha = b.left / b.life;
@@ -746,6 +990,68 @@ export class FlightGame {
 
   _circle(x, y, r) { this.g.beginPath(); this.g.arc(x, y, r, 0, 6.2832); this.g.fill(); }
 
+  _drawShot(b) {
+    const g = this.g;
+    if (b.kind === 'fire') {
+      g.fillStyle = '#ffcf4d'; this._circle(b.x, b.y, 7);
+      g.fillStyle = '#ff6a1f'; this._circle(b.x, b.y, 5);
+      g.fillStyle = '#fff3c4'; this._circle(b.x - 1.5, b.y - 1.5, 2);
+      return;
+    }
+    if (b.kind === 'gust') {
+      g.strokeStyle = '#ffffffcc';
+      g.lineWidth = 2.5;
+      g.beginPath(); g.arc(b.x, b.y, 6, 0.2, Math.PI - 0.2); g.stroke();
+      g.beginPath(); g.arc(b.x, b.y - 4, 4, 0.3, Math.PI - 0.3); g.stroke();
+      return;
+    }
+    // the rest point the way they fly
+    g.save();
+    g.translate(b.x, b.y);
+    g.rotate(Math.atan2(b.vy, b.vx) - Math.PI / 2);
+    if (b.kind === 'bolt') {
+      g.strokeStyle = '#fff36b'; g.lineWidth = 3.5; g.lineJoin = 'round';
+      g.beginPath(); g.moveTo(0, -9); g.lineTo(-4, -2); g.lineTo(3, 1); g.lineTo(0, 10); g.stroke();
+      g.strokeStyle = '#ffffff'; g.lineWidth = 1.2; g.stroke();
+    } else if (b.kind === 'ice') {
+      this._poly(b.split ? '#bfe9ff' : '#9fdcff', [0, 9, 5, 0, 0, -7, -5, 0]);
+      this._poly('#ffffff', [0, 5, 2, 0, 0, -3, -2, 0]);
+      if (b.split && b.split - b.age < 0.25) { g.strokeStyle = '#ffffff'; g.lineWidth = 1.5; g.beginPath(); g.arc(0, 0, 9, 0, 6.2832); g.stroke(); }
+    } else if (b.kind === 'icicle') {
+      this._poly('#dff4ff', [0, 14, 4.5, -10, -4.5, -10]);
+      this._poly('#8fd0f5', [0, 14, 1.5, -10, -1.5, -10]);
+    } else if (b.kind === 'sting') {
+      this._poly('#3a2a12', [0, 8, 2, -2, 0, -6, -2, -2]);
+      this._poly('#ffcf33', [0, -2, 2, -2, 0, -6, -2, -2]);
+    } else {      // feather
+      g.fillStyle = '#e8d6b8'; g.beginPath(); g.ellipse(0, 0, 3.2, 8, 0, 0, 6.2832); g.fill();
+      g.strokeStyle = '#8a6a44'; g.lineWidth = 1; g.beginPath(); g.moveTo(0, -8); g.lineTo(0, 9); g.stroke();
+    }
+    g.restore();
+  }
+
+  // Lightning: a flickering stripe as a warning, then the bolt
+  _drawZap(z) {
+    const g = this.g;
+    if (z.warn > 0) {
+      g.fillStyle = Math.floor(z.warn * 12) % 2 ? '#fff36b38' : '#fff36b1c';
+      g.fillRect(z.x - 15, 0, 30, H);
+      g.strokeStyle = '#fff36b88'; g.lineWidth = 1.5;
+      g.setLineDash([8, 8]);
+      g.beginPath(); g.moveTo(z.x - 15, 0); g.lineTo(z.x - 15, H); g.moveTo(z.x + 15, 0); g.lineTo(z.x + 15, H); g.stroke();
+      g.setLineDash([]);
+      return;
+    }
+    const pts = [];
+    for (let y = 0; y <= H; y += 32) pts.push(z.x + rnd(-9, 9), y);
+    for (const [w, c] of [[12, '#fff36b55'], [6, '#fff36b'], [2.5, '#ffffff']]) {
+      g.strokeStyle = c; g.lineWidth = w; g.lineJoin = 'round';
+      g.beginPath();
+      for (let i = 0; i < pts.length; i += 2) g.lineTo(pts[i], pts[i + 1]);
+      g.stroke();
+    }
+  }
+
   _text(s, x, y, size) {
     const g = this.g;
     g.font = `800 ${size}px system-ui, sans-serif`;
@@ -766,7 +1072,9 @@ export class FlightGame {
     const boss = this.enemies.find((e) => e.type === 'boss');
     if (boss) {
       g.fillStyle = '#0b2a42aa'; g.fillRect(40, 66, W - 80, 8);
-      g.fillStyle = '#ff5a3c'; g.fillRect(40, 66, (W - 80) * Math.max(0, boss.hp / boss.max), 8);
+      g.fillStyle = boss.angry ? '#ff2a5a' : '#ff5a3c'; g.fillRect(40, 66, (W - 80) * Math.max(0, boss.hp / boss.max), 8);
+      g.textAlign = 'center';
+      this._text(t('fl.name.' + boss.kind), W / 2, 61, 12);
     }
   }
 
@@ -924,6 +1232,98 @@ export class FlightGame {
       this._poly('#f2e6a6', [8, 8, 11, 0, 5, 6]);                                      // horns
       this._eyes(4.5, 13, 3, true);
       g.fillStyle = '#1d6b4c'; this._circle(-2.5, 21, 1.2); this._circle(2.5, 21, 1.2);
+    } else if (e.type === 'wisp') {
+      // Whirlwisp: a little whirlwind sprite, puffs spinning around it
+      g.fillStyle = c('#c9f3ec');
+      for (let i = 0; i < 5; i++) {
+        const a = e.age * 5 + i * 1.2566;
+        this._circle(Math.cos(a) * 11, Math.sin(a) * 11 * 0.7, 6.5);
+      }
+      g.fillStyle = c('#8fe0d2'); this._circle(0, 0, 10.5);
+      g.strokeStyle = '#ffffffaa'; g.lineWidth = 1.6;
+      g.beginPath(); g.arc(0, 0, 6, e.age * 6, e.age * 6 + 4); g.stroke();
+      this._eyes(3.6, -1, 2.6, false);
+    } else if (e.type === 'stinger') {
+      // Stingdart: a hornet; glows red while it takes aim
+      if (e.mode === 1) { g.fillStyle = '#ff3a3a55'; this._circle(0, 0, 20 + Math.sin(e.age * 40) * 2); g.translate(rnd(-1.2, 1.2), 0); }
+      if (e.mode === 2) g.rotate(Math.atan2(e.dvy, e.vx) - Math.PI / 2);
+      g.fillStyle = '#ffffffaa';
+      const buzz = 0.6 + 0.4 * Math.sin(e.age * 60);
+      g.beginPath(); g.ellipse(-9, -4, 9 * buzz, 4, -0.4, 0, 6.2832); g.ellipse(9, -4, 9 * buzz, 4, 0.4, 0, 6.2832); g.fill();
+      g.fillStyle = c('#ffcf33'); g.beginPath(); g.ellipse(0, 0, 7, 12, 0, 0, 6.2832); g.fill();
+      g.fillStyle = '#2b2116'; g.fillRect(-7, -3, 14, 2.5); g.fillRect(-6.5, 3, 13, 2.5);
+      this._poly('#2b2116', [-2, 11, 2, 11, 0, 17]);                                  // the sting
+      g.fillStyle = c('#2b2116'); this._circle(0, -12, 6);
+      g.fillStyle = '#ff5050'; this._circle(-2.5, -11, 1.8); this._circle(2.5, -11, 1.8);
+    } else if (e.type === 'blob' || e.type === 'blobling') {
+      // Bubblob: a wobbly cloud jelly (the little ones are Bubblets)
+      const wob = Math.sin(e.age * 4 + e.phase) * 0.08;
+      g.fillStyle = c('#e7a6f0');
+      g.beginPath(); g.ellipse(0, 0, e.r * (1 + wob), e.r * (1 - wob) * 0.9, 0, 0, 6.2832); g.fill();
+      g.fillStyle = c('#f6d4fa'); g.beginPath(); g.ellipse(-e.r * 0.3, -e.r * 0.3, e.r * 0.35, e.r * 0.22, -0.5, 0, 6.2832); g.fill();
+      g.fillStyle = c('#e7a6f0');
+      for (let i = -1; i <= 1; i++) this._circle(i * e.r * 0.55, e.r * 0.75, e.r * 0.25);   // drips
+      this._eyes(e.r * 0.32, 0, e.r * 0.2, false);
+    } else if (e.type === 'owl') {
+      // Hootlet: a round owl that stops to fire feathers
+      const f = e.mode === 1 ? flap * 0.4 : flap;
+      this._wing(-1, 20, f, c('#9a8468'), '#6b5a44');
+      this._wing(1, 20, f, c('#9a8468'), '#6b5a44');
+      g.fillStyle = c('#a8916f'); this._circle(0, 0, e.r);
+      g.fillStyle = c('#e8d6b8'); this._circle(0, 4, e.r * 0.6);
+      this._poly(c('#a8916f'), [-12, -10, -10, -22, -4, -13]);
+      this._poly(c('#a8916f'), [12, -10, 10, -22, 4, -13]);                           // ear tufts
+      g.fillStyle = '#f4e9c8'; this._circle(-6, -3, 6); this._circle(6, -3, 6);
+      this._eyes(6, -3, 4, e.mode === 1);
+      this._poly('#ffb02e', [-2.5, 3, 2.5, 3, 0, 8]);
+    } else if (e.kind === 'storm') {
+      // Stormwing: a thunderbird, sparks crackling on its wings
+      this._wing(-1, 72, flap * 0.7, c('#3d6fd1'), '#ffe24a');
+      this._wing(1, 72, flap * 0.7, c('#3d6fd1'), '#ffe24a');
+      this._poly(c('#2a4f9e'), [-14, -30, 0, -66, 14, -30, 6, -44, 0, -36, -6, -44]); // tail
+      g.fillStyle = c('#4a80e6'); g.beginPath(); g.ellipse(0, -4, 28, 36, 0, 0, 6.2832); g.fill();
+      g.fillStyle = c('#ffe24a'); this._poly(c('#ffe24a'), [-6, -24, 8, -6, -2, -4, 6, 18, -8, -2, 2, -4]);   // lightning mark
+      g.fillStyle = c('#4a80e6'); this._circle(0, 30, 19);
+      this._poly('#ffe24a', [-8, 16, -14, -2, -2, 12, 0, -6, 2, 12, 14, -2, 8, 16]);   // zigzag crest
+      this._eyes(7, 29, 4.5, true);
+      this._poly('#ffb02e', [-5, 38, 5, 38, 0, 50]);                                    // beak
+      if (Math.random() < 0.5) {
+        g.strokeStyle = '#fff36b'; g.lineWidth = 2;
+        const s = Math.random() < 0.5 ? -1 : 1, x = s * rnd(30, 70);
+        g.beginPath(); g.moveTo(x, -10); g.lineTo(x + 6, 0); g.lineTo(x - 4, 6); g.lineTo(x + 3, 16); g.stroke();
+      }
+    } else if (e.kind === 'hive') {
+      // Hive Queen: a big royal bee with a crown
+      g.fillStyle = '#ffffff99';
+      const buzz = 0.7 + 0.3 * Math.sin(e.age * 50);
+      for (const s of [-1, 1]) {
+        g.beginPath(); g.ellipse(s * 40, -16, 38 * buzz, 16, s * 0.5, 0, 6.2832); g.fill();
+        g.beginPath(); g.ellipse(s * 34, 6, 26 * buzz, 11, s * -0.2, 0, 6.2832); g.fill();
+      }
+      g.fillStyle = c('#ffcf33'); g.beginPath(); g.ellipse(0, -18, 30, 40, 0, 0, 6.2832); g.fill();   // body (up: it flies down)
+      g.fillStyle = '#3a2a12';
+      for (const y of [-40, -24, -8]) { g.beginPath(); g.ellipse(0, y, 29 - Math.abs(y + 18) * 0.25, 5, 0, 0, 6.2832); g.fill(); }
+      this._poly('#3a2a12', [-5, -56, 5, -56, 0, -70]);
+      g.fillStyle = c('#3a2a12'); this._circle(0, 26, 20);                                       // head
+      this._poly('#ffd84d', [-14, 12, -14, 2, -7, 8, 0, -2, 7, 8, 14, 2, 14, 12]);              // crown
+      g.fillStyle = '#ff5a8a'; this._circle(0, 4, 2.5);
+      this._eyes(7, 28, 4.5, true);
+      g.strokeStyle = '#3a2a12'; g.lineWidth = 2;
+      g.beginPath(); g.moveTo(-6, 44); g.lineTo(-10, 54); g.moveTo(6, 44); g.lineTo(10, 54); g.stroke();
+    } else if (e.kind === 'frost') {
+      // Frostwyrm: an ice dragon with crystal spikes
+      this._wing(-1, 72, flap * 0.45, c('#7fc8ee'), '#e8f8ff');
+      this._wing(1, 72, flap * 0.45, c('#7fc8ee'), '#e8f8ff');
+      this._poly(c('#5aaedb'), [0, -74, 10, -40, 0, -46, -10, -40]);
+      g.fillStyle = c('#5aaedb'); g.beginPath(); g.ellipse(0, -8, 32, 42, 0, 0, 6.2832); g.fill();
+      for (const y of [-40, -26, -12]) this._poly('#e8f8ff', [-6, y, 0, y - 14, 6, y]);   // spikes along the back
+      g.fillStyle = c('#dff4ff'); g.beginPath(); g.ellipse(0, 4, 16, 26, 0, 0, 6.2832); g.fill();
+      g.fillStyle = c('#5aaedb'); this._circle(0, 34, 21);
+      this._poly('#ffffff', [-12, 24, -26, 2, -14, 8, -20, -6, -7, 18]);
+      this._poly('#ffffff', [12, 24, 26, 2, 14, 8, 20, -6, 7, 18]);                     // crystal horns
+      this._eyes(8, 32, 5, true);
+      g.fillStyle = '#2a6f99'; this._circle(-5, 48, 2); this._circle(5, 48, 2);
+      if (e.shotIn < 0.4) { g.fillStyle = '#dff4ffcc'; this._circle(0, 56, 6 + Math.random() * 3); }   // cold breath
     } else {
       // Skyrex: the big dragon (boss)
       this._wing(-1, 75, flap * 0.5, c('#d4532b'), '#8f2f14');
@@ -940,9 +1340,10 @@ export class FlightGame {
       if (e.shotIn < 0.4) { g.fillStyle = '#ffb02e'; this._circle(0, 56, 6 + Math.random() * 3); }   // about to breathe fire
     }
     g.restore();
-    if (e.type === 'bomber' && e.hp < e.max) {
-      g.fillStyle = '#0b2a42aa'; g.fillRect(e.x - 20, e.y - 38, 40, 4);
-      g.fillStyle = '#ff5a3c'; g.fillRect(e.x - 20, e.y - 38, 40 * (e.hp / e.max), 4);
+    if (e.max >= 3 && e.type !== 'boss' && e.hp < e.max) {
+      const y = e.y - e.r - 12;
+      g.fillStyle = '#0b2a42aa'; g.fillRect(e.x - 20, y, 40, 4);
+      g.fillStyle = '#ff5a3c'; g.fillRect(e.x - 20, y, 40 * (e.hp / e.max), 4);
     }
   }
 
