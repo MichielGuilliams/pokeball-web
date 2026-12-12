@@ -1,14 +1,14 @@
-import { PokeballBLE } from './pokeball-ble.js?v=ee6e6088';
-import { VoiceRecorder, playPcm } from './recorder.js?v=ee6e6088';
-import { t, tErr, gameName, gameDesc, getLang, setLang, applyStatic } from './i18n.js?v=ee6e6088';
-import { Pokedex } from './pokedex.js?v=ee6e6088';
-import { allSpecies } from './pokedex-brain.js?v=ee6e6088';
-import { matchGame } from './voice-games.js?v=ee6e6088';
-import { setVoiceFx, VOICE_FX_DEFAULTS, VOICE_PRESETS, presetOf } from './pokedex-speech.js?v=ee6e6088';
-import { FlightGame } from './flight.js?v=ee6e6088';
-import { RunnerGame } from './runner.js?v=ee6e6088';
-import { AlarmTab } from './alarm.js?v=ee6e6088';
-import { chosenPokemon, openPicker, pokemonList, pokemonPic } from './who.js?v=ee6e6088';
+import { PokeballBLE } from './pokeball-ble.js?v=18f64a17';
+import { VoiceRecorder, playPcm } from './recorder.js?v=18f64a17';
+import { t, tErr, gameName, gameDesc, getLang, setLang, applyStatic } from './i18n.js?v=18f64a17';
+import { Pokedex } from './pokedex.js?v=18f64a17';
+import { allSpecies } from './pokedex-brain.js?v=18f64a17';
+import { matchGame } from './voice-games.js?v=18f64a17';
+import { setVoiceFx, VOICE_FX_DEFAULTS, VOICE_PRESETS, presetOf } from './pokedex-speech.js?v=18f64a17';
+import { FlightGame } from './flight.js?v=18f64a17';
+import { RunnerGame } from './runner.js?v=18f64a17';
+import { AlarmTab } from './alarm.js?v=18f64a17';
+import { chosenPokemon, openPicker, pokemonList, pokemonPic } from './who.js?v=18f64a17';
 
 const $ = (s) => document.querySelector(s);
 const ble = new PokeballBLE();
@@ -237,6 +237,12 @@ function handleMessage(m) {
       alarm.render();     // asks for the PIN or not
       renderLock();
       renderGames();
+      break;
+    case 'motionlog':
+      state.motionLog = m.on;
+      $('#btn-motion-log').textContent = t(m.on ? 'motion.stop' : 'motion.record');
+      if (m.on) toast(t('motion.busy'), 4000);
+      else toast(m.ok ? t('motion.saved', { s: m.s }) : t('motion.failed'), 8000);
       break;
     case 'calib':
       if (m.ok) {
@@ -1097,6 +1103,10 @@ $('#btn-calibrate').addEventListener('click', () => safe(async () => {
   await ble.command({ cmd: 'calibrate' });
   toast(t('calib.busy'), 3000);
 }));
+
+// Records the motion sensor to the SD card, to tune the detection with (?debug)
+$('#btn-motion-log').hidden = !DEBUG;
+$('#btn-motion-log').addEventListener('click', () => safe(() => ble.command({ cmd: 'motion_log', on: !state.motionLog })));
 
 // ------------------------------------------------------------ firmware
 

@@ -1,6 +1,6 @@
 {
-    "version":  "0.7.46",
+    "version":  "0.7.47",
     "file":  "pokeball.bin",
-    "notes":  "Who comes out?: the button no longer calls a Pokemon back while or right after it comes out.",
+    "notes":  "Much better detection of throws, jumps and rolls.",
     "date":  "2026-12-12"
 }
