@@ -13,15 +13,47 @@
 // Events (CustomEvent detail):
 //   'status'  { state: 'listening' | 'loading' (pct) | 'transcribing' | 'thinking' | 'speaking' | 'sending' | 'idle' }
 //   'question' { text }      'answer' { text, pokemon, kind }      'error' { message }
-import { AdpcmState, adpcmDecode, adpcmEncode } from './adpcm.js?v=58346d9a';
-import { allSpecies, answerFor, answerQuestion, loadPronunciations, notRecognised, rankPokemon, spokenText, writtenNames } from './pokedex-brain.js?v=58346d9a';
-import { VOICE_PRESETS, listenerInfo, requireVoiceWorker, loadListener, preloadNaturalVoice, preloadSpeaker, recogniseName, speak, transcribe, voiceFx } from './pokedex-speech.js?v=58346d9a';
+import { AdpcmState, adpcmDecode, adpcmEncode } from './adpcm.js?v=6693526f';
+import { allSpecies, answerFor, answerQuestion, loadPronunciations, notRecognised, rankPokemon, sayPokemon, spokenText, writtenNames } from './pokedex-brain.js?v=6693526f';
+import { VOICE_PRESETS, listenerInfo, requireVoiceWorker, loadListener, preloadNaturalVoice, preloadSpeaker, recogniseName, speak, transcribe, voiceFx } from './pokedex-speech.js?v=6693526f';
 
 // Raise when the answer text or the voice processing changes: saved answers
 // then go to a new folder (the old ones are no longer used)
 const ANSWER_VERSION = 1;
 // Same for the plain voices (ball adds the effects), per language
 const PLAIN_VERSION = { en: 3, nl: 2 };   // en 3 / nl 2: pronunciation of all 1025 names
+
+// Same for the names alone ("Who comes out?")
+const NAMES_VERSION = 1;
+
+// Without the silence before and after the voice (keeps 20 ms / 80 ms)
+function trimQuiet(pcm) {
+  const loud = (x) => Math.abs(x) > 500;
+  let a = 0, b = pcm.length;
+  while (a < b && !loud(pcm[a])) a++;
+  while (b > a && !loud(pcm[b - 1])) b--;
+  return a < b ? pcm.slice(Math.max(0, a - 320), Math.min(pcm.length, b + 1280)) : pcm;
+}
+
+// The English Pokédex voice rushes a text of one short word ("Mew!" in 0.17 s).
+// At the end of a sentence it takes its time, so the name is spoken after this
+// one and cut off at the pause in between (always 1.3 - 1.75 s from the start).
+const LEAD_IN = 'Look who is coming out of the ball. ... ';
+// The quietest 60 ms in that stretch -> { pcm, level (0-1), at (s) }
+export function cutLeadIn(pcm, rate = 16000) {
+  const win = Math.round(rate * 0.06), step = Math.round(rate * 0.01);
+  let best = { level: Infinity, at: 0 };
+  for (let i = Math.round(rate * 1.3); i + win <= Math.min(pcm.length, rate * 1.75); i += step) {
+    let m = 0;
+    for (let j = i; j < i + win; j++) m = Math.max(m, Math.abs(pcm[j]));
+    if (m < best.level) best = { level: m, at: i + (win >> 1) };
+  }
+  const out = pcm.slice(best.at);
+  let peak = 1;
+  for (const x of out) peak = Math.max(peak, Math.abs(x));
+  for (let i = 0; i < out.length; i++) out[i] = Math.round((out[i] * 27800) / peak);
+  return { pcm: out, level: best.level / 32768, at: best.at / rate };
+}
 
 // FNV-1a, 8 hex digits
 function hash8(s) {
@@ -493,6 +525,72 @@ export class Pokedex extends EventTarget {
       + (nl ? ' · versturen ' : ' · sending ') + s(st.send)
       + ` (${rate.toFixed(0)} KB/s, ${(kb / done).toFixed(0)} KB, ${(st.audioS / done).toFixed(1)} s audio)`
       + ` · ${h ? `${h} h ` : ''}${m} min ${nl ? 'te gaan' : 'left'}`;
+  }
+
+  // ---------------------------------------------------- "Who comes out?" names
+
+  // Folder on the ball with only the spoken names (plain voice, ball adds the effects)
+  nameFolder(lang = this.getLang()) {
+    return `names-${lang}-${hash8(JSON.stringify([NAMES_VERSION, PLAIN_VERSION[lang] ?? 1, this.getVoice()]))}`;
+  }
+
+  // The names the ball can say already, in this language and voice
+  async savedNames(lang = this.getLang()) {
+    const dir = this.nameFolder(lang);
+    return new Set(await this.storedNames(dir).catch(() => this.storedNames(dir)));
+  }
+
+  // Tells the ball which Pokémon can come out (all of them must be saved).
+  // A running game goes on with the new list by itself.
+  async sendNameList(slugs, lang = this.getLang()) {
+    const f = this._playFx(lang) || { pitch: 1, speed: 1, robot: 0, metallic: 0 };
+    const text = [`${this.nameFolder(lang)} ${f.pitch} ${f.speed} ${f.robot} ${f.metallic}`, ...slugs].join('\n') + '\n';
+    await this._exclusive(() => this.ble.transfer('file', new TextEncoder().encode(text), { path: 'whocomes.txt' }));
+  }
+
+  // Makes the spoken names that are missing and saves them on the ball.
+  // onSaved(slug) after each one; onVoice(percent) while the voice downloads.
+  // Resolves to the names the voice failed on (robot fallback: not saved).
+  async saveNames(slugs, lang, onSaved, signal, onVoice) {
+    const dir = this.nameFolder(lang), voice = this.getVoice();
+    const failed = [];
+    const make = async (slug) => {
+      const name = `${await sayPokemon(slug, lang)}!`;
+      const lead = lang === 'en' && voice === 'pokedex';
+      const say = (text) => speak(text, lang, voice, onVoice, 'plain');
+      let pcm = await say(lead ? LEAD_IN + name : name);
+      if (pcm.fellBack && !signal?.aborted) pcm = await say(lead ? LEAD_IN + name : name);
+      if (pcm.fellBack) return null;
+      if (lead) {
+        const cut = cutLeadIn(pcm);
+        if (cut.level < 0.12) pcm = cut.pcm;
+        else {                                      // no pause heard: the name on its own
+          pcm = await say(name);
+          if (pcm.fellBack) return null;
+        }
+      }
+      return adpcmEncode(new AdpcmState(), trimQuiet(pcm));
+    };
+    requireVoiceWorker(true);
+    try {
+      let next = slugs.length ? make(slugs[0]) : null;
+      for (let i = 0; i < slugs.length; i++) {
+        const bytes = await next;
+        if (signal?.aborted) break;
+        if (i + 1 < slugs.length) { next = make(slugs[i + 1]); next.catch(() => {}); }   // made while this one is sent
+        if (!bytes) {
+          failed.push(slugs[i]);
+          if (failed.length >= 5) throw new Error(lang === 'nl' ? 'De Pokédex-stem kon niet laden' : 'The Pokédex voice could not be loaded');
+          continue;
+        }
+        await this._exclusive(() => this.ble.transfer('dex', bytes, { path: `${dir}/${slugs[i]}.adp`, signal }));
+        if (signal?.aborted) break;
+        await onSaved?.(slugs[i]);
+      }
+    } finally {
+      requireVoiceWorker(false);
+    }
+    return failed;
   }
 
   // Removes every saved answer (all languages and voices) -> number of files

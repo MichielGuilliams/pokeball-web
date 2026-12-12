@@ -1,6 +1,6 @@
 {
-    "version":  "0.7.39",
+    "version":  "0.7.40",
     "file":  "pokeball.bin",
-    "notes":  "Voice test shows when the ball is preparing the voice",
-    "date":  "2026-12-06"
+    "notes":  "New game: Who comes out? Throw or roll the ball and it calls one of your chosen Pokemon.",
+    "date":  "2026-12-12"
 }

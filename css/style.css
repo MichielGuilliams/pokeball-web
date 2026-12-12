@@ -357,3 +357,48 @@ footer { text-align: center; color: var(--muted); font-size: .85rem; padding: 8p
 
 /* A part inside a settings section (Pokémon list → make answers on this computer) */
 .sub-title { font-size: 1rem; margin: 1.2rem 0 0.3rem; padding-top: 0.9rem; border-top: 1px solid rgba(128, 128, 128, 0.3); }
+
+/* Who comes out?: picker */
+.who-dialog { width: min(920px, 100vw); height: min(900px, 100dvh); max-width: 100vw; max-height: 100dvh; padding: 0; border: 0;
+  border-radius: var(--radius); background: var(--bg); color: var(--ink); overflow: hidden; }
+.who-dialog { color-scheme: light dark; }
+.who-tabs, .who-body { scrollbar-width: thin; }
+.who-dialog[open] { display: flex; flex-direction: column; }
+.who-dialog::backdrop { background: rgb(0 0 0 / .55); }
+@media (max-width: 920px) { .who-dialog { border-radius: 0; height: 100dvh; } }
+.who-head { display: grid; grid-template-columns: 1fr auto; gap: 8px; align-items: center; padding: 12px 14px 8px; background: var(--card); border-bottom: 1px solid var(--line); }
+.who-head h2 { margin: 0; font-size: 1.15rem; }
+.who-head input { grid-column: 1 / -1; font: inherit; width: 100%; padding: 10px 14px; border-radius: 999px; border: 1px solid var(--line); background: var(--bg); color: var(--ink); }
+.who-x { min-width: 44px; min-height: 44px; border-radius: 50%; padding: 0; }
+.who-tabs { grid-column: 1 / -1; display: flex; gap: 6px; overflow-x: auto; padding-bottom: 4px; min-width: 0; }
+.who-tabs button { flex: none; display: flex; align-items: center; gap: 4px; min-height: 44px; padding: 2px 12px; border-radius: 999px; font-weight: 700; white-space: nowrap; }
+.who-tabs button.active { background: #ffcb05; border-color: #ffcb05; color: #1d1d1f; }
+.who-tabs small { font-weight: 600; opacity: .75; }
+.who-tabs img { image-rendering: pixelated; }
+.who-body { flex: 1; min-height: 0; overflow-y: auto; padding: 12px 14px; overscroll-behavior: contain; }
+.who-all { width: 100%; margin-bottom: 12px; font-weight: 700; }
+.who-all[hidden] { display: none; }
+.who-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 10px; }
+.who-tile { position: relative; display: flex; flex-direction: column; align-items: center; gap: 4px; min-width: 0; padding: 8px 6px 10px;
+  border: 3px solid transparent; border-radius: var(--radius); background: var(--card); color: var(--ink); box-shadow: 0 1px 4px rgb(0 0 0 / .12);
+  content-visibility: auto; contain-intrinsic-size: auto 104px auto 150px; }
+.who-tile img { width: 96px; height: 96px; object-fit: contain; max-width: 100%; }
+.who-tile img.small, .who-pic img.small { image-rendering: pixelated; }
+.who-no { align-self: flex-start; font-size: .72rem; color: var(--muted); font-weight: 700; }
+.who-name { font-weight: 700; font-size: .88rem; max-width: 100%; text-align: center; overflow-wrap: anywhere; line-height: 1.2; }
+.who-tile.on { border-color: var(--red); }
+.who-tile.on::after { content: "✓"; position: absolute; top: 4px; right: 4px; width: 24px; height: 24px; border-radius: 50%;
+  background: var(--red); color: #fff; font-weight: 800; line-height: 24px; text-align: center; font-size: .9rem; }
+.who-foot { display: flex; align-items: center; gap: 8px; padding: 10px 14px calc(10px + env(safe-area-inset-bottom)); background: var(--card); border-top: 1px solid var(--line); }
+.who-count { flex: 1; }
+/* the one that is out */
+.who-stage { display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 270px; }
+.who-pic { width: min(220px, 60vw); aspect-ratio: 1; }
+.who-pic img { width: 100%; height: 100%; object-fit: contain; }
+.who-called { font-size: 1.7rem; font-weight: 800; min-height: 1.45em; text-align: center; }
+.who-pic.out img { animation: who-out .5s cubic-bezier(.2, 1.4, .5, 1) both; }
+.who-pic.back img { animation: who-back .9s ease-in both; }
+@keyframes who-out { from { transform: scale(0); filter: brightness(4); } }
+@keyframes who-back { 25% { filter: brightness(.6) sepia(1) saturate(9) hue-rotate(-45deg); transform: scale(1); }
+  to { filter: brightness(.6) sepia(1) saturate(9) hue-rotate(-45deg); transform: scale(0); } }
+@media (prefers-reduced-motion: reduce) { .who-pic.out img { animation: none; } .who-pic.back img { animation-duration: .01s; } }

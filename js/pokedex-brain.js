@@ -738,6 +738,13 @@ const WRITTEN = {
   flabebe: 'Flabébé', 'jangmo-o': 'Jangmo-o', 'hakamo-o': 'Hakamo-o', 'kommo-o': 'Kommo-o', 'chi-yu': 'Chi-Yu',
   'ting-lu': 'Ting-Lu', 'chien-pao': 'Chien-Pao', 'wo-chien': 'Wo-Chien', porygon2: 'Porygon2',
 };
+// Only the name, spelled for the voice ("Who comes out?")
+export async function sayPokemon(slug, lang) {
+  await loadPronunciations();
+  const name = WRITTEN[slug] || titleCase(slug);
+  if (lang !== 'nl') return SAY_EN[slug] || name;
+  return SAY_NL[slug] || (SAY_EN[slug] ? enToNl(SAY_EN[slug]) : respellNl(name));
+}
 export async function writtenNames() {
   return (await speciesList()).map((slug) => ({ slug, text: WRITTEN[slug] || titleCase(slug) }));
 }

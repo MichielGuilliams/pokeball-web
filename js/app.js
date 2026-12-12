@@ -1,12 +1,13 @@
-import { PokeballBLE } from './pokeball-ble.js?v=58346d9a';
-import { VoiceRecorder, playPcm } from './recorder.js?v=58346d9a';
-import { t, tErr, gameName, gameDesc, getLang, setLang, applyStatic } from './i18n.js?v=58346d9a';
-import { Pokedex } from './pokedex.js?v=58346d9a';
-import { allSpecies } from './pokedex-brain.js?v=58346d9a';
-import { matchGame } from './voice-games.js?v=58346d9a';
-import { setVoiceFx, VOICE_FX_DEFAULTS, VOICE_PRESETS, presetOf } from './pokedex-speech.js?v=58346d9a';
-import { FlightGame } from './flight.js?v=58346d9a';
-import { RunnerGame } from './runner.js?v=58346d9a';
+import { PokeballBLE } from './pokeball-ble.js?v=6693526f';
+import { VoiceRecorder, playPcm } from './recorder.js?v=6693526f';
+import { t, tErr, gameName, gameDesc, getLang, setLang, applyStatic } from './i18n.js?v=6693526f';
+import { Pokedex } from './pokedex.js?v=6693526f';
+import { allSpecies } from './pokedex-brain.js?v=6693526f';
+import { matchGame } from './voice-games.js?v=6693526f';
+import { setVoiceFx, VOICE_FX_DEFAULTS, VOICE_PRESETS, presetOf } from './pokedex-speech.js?v=6693526f';
+import { FlightGame } from './flight.js?v=6693526f';
+import { RunnerGame } from './runner.js?v=6693526f';
+import { chosenPokemon, openPicker, pokemonList, pokemonPic } from './who.js?v=6693526f';
 
 const $ = (s) => document.querySelector(s);
 const ble = new PokeballBLE();
@@ -121,6 +122,8 @@ ble.addEventListener('disconnected', () => {
   state.info = null;
   state.lock = null;
   renderLock();
+  who.run?.abort.abort();
+  who.out = null;
   flight?.lost();
   runner?.lost();
   $('#btn-menu').classList.remove('has-update');
@@ -197,6 +200,7 @@ function handleMessage(m) {
       renderGames();
       renderTracks();
       renderPokedex();
+      whoMessage(m);
       syncFlight();
       break;
     }
@@ -247,7 +251,7 @@ function renderNowPlaying() {
   const m = state.lastGameMsg;
   const g = state.games.find((x) => x && x.id === state.current);
   if (!g || !m) { $('#now-playing').textContent = t('play.nothing'); return; }
-  let txt = m.msg === 'track' ? '♪ ' + songTitle(m.name) : statusText(m.msg);
+  let txt = m.msg === 'track' ? '♪ ' + songTitle(m.name) : m.msg === 'call' ? whoName(m.name) + '!' : statusText(m.msg);
   if (typeof m.score === 'number') txt += ' ' + t(m.msg === 'catch' ? 'play.catches'
     : g.id === 'freeze_dance' ? (m.score === 1 ? 'play.fail' : 'play.fails') : 'play.score', { n: m.score });
   $('#now-playing').textContent = `${gameName(g)}${txt ? ' — ' + txt : ''}`;
@@ -443,6 +447,14 @@ function renderGames() {
       o.title = t('pass.timesTitle');
       el.appendChild(o);
     }
+    if (g.id === WHO) {
+      const pick = document.createElement('button');
+      pick.className = 'who-open';
+      pick.textContent = t('who.choose', { n: chosenPokemon().size });
+      pick.disabled = disabled;
+      pick.addEventListener('click', () => safe(pickWho));
+      el.appendChild(pick);
+    }
     // The cards are redrawn on every ball message: keep what the user picked
     const opts = el.querySelector('.opts');
     if (opts) {
@@ -473,6 +485,7 @@ function renderGames() {
     b.textContent = t(state.current === g.id ? 'game.restart' : 'game.play');
     b.disabled = disabled;
     b.addEventListener('click', () => safe(async () => {
+      if (g.id === WHO) { await (chosenPokemon().size ? startWho() : pickWho()); return; }
       const options = {};
       if (g.id === 'hot_potato') {
         options.min = parseInt(el.querySelector('.o-min').value, 10);
@@ -638,6 +651,102 @@ function webBoard(game) {
   };
 }
 
+// ------------------------------------------------------------ Who comes out?
+
+// The ball calls a random Pokémon of the chosen list when it is thrown or
+// rolled. Names it cannot say yet are recorded while the game already runs.
+const WHO = 'who_comes_out';
+const who = { run: null, list: null, out: null, msg: '' };   // run: { abort, done, total, pct }
+const whoName = (slug) => who.list?.find((p) => p.slug === slug)?.name || slug;
+
+const pickWho = () => openPicker({ onStart: () => safe(startWho), onClose: renderGames });
+
+async function startWho() {
+  if (!state.sd || !canSaveAnswers()) throw new Error(t('who.noSd'));
+  const before = who.run;
+  before?.abort.abort();
+  const run = who.run = { abort: new AbortController(), done: 0, total: 0, pct: null };
+  who.msg = '';
+  who.out = null;
+  renderWho();
+  try {
+    await before?.ended;
+    if (run.abort.signal.aborted) return;
+    run.ended = recordWho(run);
+    await run.ended;
+  } catch (e) {
+    if (run.abort.signal.aborted) return;
+    who.msg = t('pokedex.error', { msg: tErr(e.message || String(e)) });
+    throw e;
+  } finally {
+    if (who.run === run) who.run = null;
+    renderWho();
+    renderView();
+  }
+}
+
+async function recordWho(run) {
+  const lang = getLang(), signal = run.abort.signal;
+  who.list = await pokemonList();
+  const saved = await pokedex.savedNames(lang);
+  const want = [...chosenPokemon()];
+  const ready = want.filter((s) => saved.has(s));
+  // Random order: after a few names the ball already has a nice mix
+  const missing = want.filter((s) => !saved.has(s)).map((s) => [Math.random(), s]).sort((a, b) => a[0] - b[0]).map(([, s]) => s);
+  if (signal.aborted) return;
+  await pokedex.sendNameList(ready, lang);
+  if (signal.aborted) return;
+  await ble.command({ cmd: 'start_game', game: WHO });
+  run.total = missing.length;
+  renderWho();
+  if (!missing.length) return;
+  let sent = ready.length;
+  const failed = await pokedex.saveNames(missing, lang, async (slug) => {
+    ready.push(slug);
+    run.done++;
+    run.pct = null;
+    renderWho();
+    // The ball gets the longer list after 1, 3 and 6 names, then every 10
+    if ([1, 3, 6].includes(run.done) || run.done % 10 === 0) { await pokedex.sendNameList(ready, lang); sent = ready.length; }
+  }, signal, (pct) => { run.pct = pct < 100 ? pct : null; renderWho(); });
+  if (signal.aborted) return;
+  if (sent !== ready.length) await pokedex.sendNameList(ready, lang);
+  if (failed.length) who.msg = t('who.failed', { list: failed.map(whoName).join(', ') });
+}
+
+function whoMessage(m) {
+  if (m.game !== WHO) { if (m.msg === 'started' || m.msg === 'stopped') who.out = null; renderWho(); return; }
+  if (m.msg === 'call') who.out = m.name;
+  else if (m.msg === 'recall' || m.msg === 'started') who.out = null;
+  if (m.msg === 'call' && !who.list) pokemonList().then((l) => { who.list = l; renderWho(); renderNowPlaying(); }).catch(() => {});
+  // Every call pops out again, also the same Pokémon twice
+  if (m.msg === 'call') $('#who-pic').dataset.slug = '';
+  renderWho();
+}
+
+function renderWho() {
+  const pic = $('#who-pic');
+  const p = who.out && who.list?.find((x) => x.slug === who.out);
+  if (p && pic.dataset.slug !== p.slug) {
+    pic.dataset.slug = p.slug;
+    pic.replaceChildren(pokemonPic(p.id, p.name));
+    pic.className = 'who-pic out';
+  } else if (!who.out && pic.dataset.slug) {
+    pic.dataset.slug = '';
+    pic.className = 'who-pic back';     // shrinks away in a red glow
+  }
+  $('#who-name').textContent = who.out ? whoName(who.out) : '';
+  $('#btn-who-recall').disabled = state.current !== WHO;
+  const r = who.run;
+  $('#who-status').textContent = r && r.pct != null ? t('pokedex.s.loadingVoice', { pct: Math.round(r.pct) })
+    : r?.total ? t('who.recording', { n: r.done, total: r.total })
+    : r ? t('who.preparing') : who.msg || t('who.hint');
+  $('#who-progress').hidden = !r?.total;
+  if (r?.total) $('#who-progress').value = (100 * r.done) / r.total;
+}
+$('#btn-who-recall').addEventListener('click', () => safe(() => ble.command({ cmd: 'button' })));
+$('#btn-who-pick').addEventListener('click', () => safe(pickWho));
+
 // ------------------------------------------------------------ leaderboard
 
 const tabLabel = (n) => (n === 0 ? t('scores.noNames') : n === 1 ? t('scores.onePlayer') : t('scores.players', { n }));
@@ -682,6 +791,7 @@ function renderView() {
   const extra = {
     'sec-music': state.current === 'music' || state.uploading,
     'sec-pokedex': state.current === 'pokedex',
+    'sec-who': state.current === WHO || !!who.run,
   };
   for (const sec of document.querySelectorAll('main > section[data-view]')) {
     sec.hidden = sec.dataset.view !== view || extra[sec.id] === false;
@@ -1394,7 +1504,8 @@ pokedex.addEventListener('command', (e) => safe(async () => {
     await ble.command({ cmd: 'voice_command', ok: false });
     return;
   }
-  await ble.command({ cmd: 'start_game', game: g.id });
+  if (g.id === WHO && chosenPokemon().size) startWho().catch((e) => console.warn('who:', e));   // records for minutes: don't wait
+  else await ble.command({ cmd: 'start_game', game: g.id });
 }));
 pokedex.addEventListener('error', (e) => { pdx.status = { state: 'error', message: e.detail.message }; renderPokedex(); });
 
@@ -1656,6 +1767,7 @@ function renderAll() {
   renderSaveBtn();
   renderNowPlaying();
   renderPokedex();
+  renderWho();
   renderFx();
   renderDex();
   if (state.games.length && state.games.every(Boolean)) renderGames();

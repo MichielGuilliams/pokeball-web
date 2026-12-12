@@ -7,7 +7,7 @@
   <meta name="theme-color" content="#e3350d">
   <link rel="icon" href="icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="icon-180.png">
-  <link rel="stylesheet" href="css/style.css?v=58346d9a">
+  <link rel="stylesheet" href="css/style.css?v=6693526f">
   <!-- The Piper voice library imports "onnxruntime-web" by name; this tells the browser where it is -->
   <script type="importmap">
     { "imports": { "onnxruntime-web": "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.18.0/dist/esm/ort.min.js" } }
@@ -115,6 +115,20 @@
       </div>
       <p id="music-upload-text" class="hint" hidden></p>
       <progress id="music-progress" max="100" value="0" hidden></progress>
+    </section>
+
+    <section id="sec-who" class="card needs-conn" data-view="games">
+      <h2 data-i18n="who.title">Who comes out?</h2>
+      <div id="who-stage" class="who-stage" aria-live="polite">
+        <div id="who-pic" class="who-pic"></div>
+        <div id="who-name" class="who-called"></div>
+      </div>
+      <p id="who-status" class="hint"></p>
+      <progress id="who-progress" max="100" value="0" hidden></progress>
+      <div class="row">
+        <button id="btn-who-recall" class="primary" data-i18n="who.recall">Call it back</button>
+        <button id="btn-who-pick" data-i18n="who.pick">Choose Pokémon</button>
+      </div>
     </section>
 
     <section id="sec-pokedex" class="card needs-conn" data-view="games">
@@ -291,6 +305,6 @@
     </li>
   </template>
 
-  <script type="module" src="js/app.js?v=58346d9a"></script>
+  <script type="module" src="js/app.js?v=6693526f"></script>
 </body>
 </html>

@@ -15,6 +15,7 @@ const ALIASES = {
     shake_it: ['schudden', 'schudden maar', 'schud', 'schudt', 'schudde'],
     music: ['muziekspeler', 'muziek', 'liedjes', 'liedje', 'muziek speler'],
     flight: ['luchtpiloot', 'piloot', 'lucht piloot', 'vliegtuig', 'vliegen', 'vliegspel'],
+    who_comes_out: ['wie komt eruit', 'wie komt er uit', 'wie komt uit', 'komt eruit'],
     pokedex: ['pokedex', 'poke dex', 'pokedeks', 'pokedecks', 'pokemon'],
   },
   en: {
@@ -25,6 +26,7 @@ const ALIASES = {
     shake_it: ['shake it', 'shake', 'shaking', 'shake shake', 'shaky', 'shake that'],
     music: ['music player', 'music', 'songs', 'song', 'play music', 'musics'],
     flight: ['sky pilot', 'pilot', 'sky pirate', 'airplane', 'plane', 'flying'],
+    who_comes_out: ['who comes out', 'who come out', 'who comes', 'comes out', 'who is coming out'],
     pokedex: ['pokedex', 'poke dex', 'pokedecks', 'pokey dex', 'poker decks', 'pokey decks', 'poke decks', 'pokemon'],
   },
 };
