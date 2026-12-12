@@ -1,13 +1,14 @@
-import { PokeballBLE } from './pokeball-ble.js?v=6693526f';
-import { VoiceRecorder, playPcm } from './recorder.js?v=6693526f';
-import { t, tErr, gameName, gameDesc, getLang, setLang, applyStatic } from './i18n.js?v=6693526f';
-import { Pokedex } from './pokedex.js?v=6693526f';
-import { allSpecies } from './pokedex-brain.js?v=6693526f';
-import { matchGame } from './voice-games.js?v=6693526f';
-import { setVoiceFx, VOICE_FX_DEFAULTS, VOICE_PRESETS, presetOf } from './pokedex-speech.js?v=6693526f';
-import { FlightGame } from './flight.js?v=6693526f';
-import { RunnerGame } from './runner.js?v=6693526f';
-import { chosenPokemon, openPicker, pokemonList, pokemonPic } from './who.js?v=6693526f';
+import { PokeballBLE } from './pokeball-ble.js?v=1757f4cb';
+import { VoiceRecorder, playPcm } from './recorder.js?v=1757f4cb';
+import { t, tErr, gameName, gameDesc, getLang, setLang, applyStatic } from './i18n.js?v=1757f4cb';
+import { Pokedex } from './pokedex.js?v=1757f4cb';
+import { allSpecies } from './pokedex-brain.js?v=1757f4cb';
+import { matchGame } from './voice-games.js?v=1757f4cb';
+import { setVoiceFx, VOICE_FX_DEFAULTS, VOICE_PRESETS, presetOf } from './pokedex-speech.js?v=1757f4cb';
+import { FlightGame } from './flight.js?v=1757f4cb';
+import { RunnerGame } from './runner.js?v=1757f4cb';
+import { AlarmTab } from './alarm.js?v=1757f4cb';
+import { chosenPokemon, openPicker, pokemonList, pokemonPic } from './who.js?v=1757f4cb';
 
 const $ = (s) => document.querySelector(s);
 const ble = new PokeballBLE();
@@ -124,6 +125,7 @@ ble.addEventListener('disconnected', () => {
   renderLock();
   who.run?.abort.abort();
   who.out = null;
+  alarm.lost();
   flight?.lost();
   runner?.lost();
   $('#btn-menu').classList.remove('has-update');
@@ -227,8 +229,12 @@ function handleMessage(m) {
     case 'result':
       showResult(m);
       break;
+    case 'alarm':
+      alarm.message(m);
+      break;
     case 'lock':
       state.lock = m;
+      alarm.render();     // asks for the PIN or not
       renderLock();
       renderGames();
       break;
@@ -379,7 +385,7 @@ function renderGames() {
   for (const g of state.games) {
     if (!g) continue;
     const locked = !!state.lock && (state.lock.all || state.lock.games.includes(g.id));
-    const disabled = (g.imu && state.info && !state.info.imu) || locked;
+    const disabled = (g.imu && state.info && !state.info.imu) || locked || alarm.onBreak;
     const el = document.createElement('div');
     el.className = 'game' + (state.current === g.id ? ' active' : '');
     el.style.setProperty('--game-color', g.color);
@@ -518,17 +524,33 @@ function renderGames() {
 $('#btn-stop').addEventListener('click', () => safe(() => ble.command({ cmd: 'stop_game' })));
 $('#btn-press').addEventListener('click', () => safe(() => ble.command({ cmd: 'button' })));
 
+// ------------------------------------------------------------ timer and alarm
+
+const alarm = new AlarmTab($('#alarm-box'), {
+  command: (c) => safe(() => ble.command(c)),
+  needsPin: () => !!state.lock?.pin && !state.lock.auth,
+  onChange: () => { renderBanner(); renderGames(); },
+});
+// Above everything: the ball is locked, ringing or taking a break
+function renderBanner() {
+  const on = state.conn === 'connected' || !!state.info;
+  const lockedAll = on && !!state.lock?.all && !state.lock.auth;
+  $('#locked-banner').hidden = !(lockedAll || (on && (alarm.onBreak || alarm.state?.ring)));
+  $('#locked-banner').textContent = lockedAll ? t('lock.banner') : alarm.state?.ring ? t('al.ringing')
+    : alarm.onBreak ? t('al.banner', { t: alarm.breakLeft }) : '';
+}
+setInterval(() => { if (alarm.onBreak) renderBanner(); }, 1000);
+
 // ------------------------------------------------------------ parental lock
 
 // The ball keeps the PIN and the locks ({t:'lock'}); after the right PIN this
 // connection may change them (until it disconnects or "Lock settings")
 function renderLock() {
+  renderBanner();
   const L = state.conn === 'connected' ? state.lock : null;
   $('#lock-group').hidden = !state.lock;
   const locked = !!L && L.all && !L.auth;
   document.body.classList.toggle('ball-locked', locked);
-  $('#locked-banner').hidden = !locked;
-  $('#locked-banner').textContent = t('lock.banner');
   if (!L) { $('#sum-lock').textContent = ''; return; }
   $('#sum-lock').textContent = !L.pin ? t('lock.off') : L.all ? t('lock.sumAll') : L.games.length ? t('lock.sumGames', { n: L.games.length }) : t('lock.sumNone');
 
@@ -752,6 +774,7 @@ $('#btn-who-pick').addEventListener('click', () => safe(pickWho));
 const tabLabel = (n) => (n === 0 ? t('scores.noNames') : n === 1 ? t('scores.onePlayer') : t('scores.players', { n }));
 const scoreGameName = (id) => gameName(state.games.find((g) => g?.id === id) || { id, name: { shake_it: 'Shake It!', flight: 'Sky Pilot', runner: 'Trainer Run' }[id] || 'Pass To...' });
 const hasFlightScores = () => !!state.info && cmpVersion(state.info.fw, '0.7.16') >= 0;
+const hasAlarm = () => !!state.info && cmpVersion(state.info.fw, '0.7.42') >= 0;
 const hasRunner = () => !!state.info && cmpVersion(state.info.fw, '0.7.28') >= 0;
 // Games that run on the website: a top 10 per level
 const isWebGame = (g) => g === 'flight' || g === 'runner';
@@ -783,8 +806,10 @@ try { view = localStorage.getItem(VIEW_KEY) || 'games'; } catch { /* private mod
 function renderView() {
   const scoresOk = !state.info || hasEndless();
   if (view === 'scores' && !scoresOk) view = 'games';
+  if (view === 'alarm' && state.info && !hasAlarm()) view = 'games';
   for (const b of document.querySelectorAll('#view-tabs button')) {
     if (b.dataset.view === 'scores') b.hidden = !scoresOk;
+    if (b.dataset.view === 'alarm') b.hidden = !hasAlarm();
     b.classList.toggle('active', b.dataset.view === view);
     b.setAttribute('aria-selected', String(b.dataset.view === view));
   }
@@ -1768,6 +1793,7 @@ function renderAll() {
   renderNowPlaying();
   renderPokedex();
   renderWho();
+  alarm.render();
   renderFx();
   renderDex();
   if (state.games.length && state.games.every(Boolean)) renderGames();

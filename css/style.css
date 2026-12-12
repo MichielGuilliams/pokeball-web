@@ -402,3 +402,28 @@ footer { text-align: center; color: var(--muted); font-size: .85rem; padding: 8p
 @keyframes who-back { 25% { filter: brightness(.6) sepia(1) saturate(9) hue-rotate(-45deg); transform: scale(1); }
   to { filter: brightness(.6) sepia(1) saturate(9) hue-rotate(-45deg); transform: scale(0); } }
 @media (prefers-reduced-motion: reduce) { .who-pic.out img { animation: none; } .who-pic.back img { animation-duration: .01s; } }
+
+/* Timer and alarm */
+.alarm-box { display: grid; gap: 12px; }
+.alarm-box .score-tabs { margin: 0; }
+.alarm-box .score-tabs button { min-height: 44px; }
+.alarm-box > div > .al-field { margin-top: 12px; }
+.al-field { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-weight: 600; }
+.al-field input, .al-field select, .al-pin input { font: inherit; padding: 8px 10px; min-height: 44px; border-radius: 10px; border: 1px solid var(--line);
+  background: var(--card); color: var(--ink); color-scheme: light dark; }
+.al-field input[type=number] { width: 5.5em; }
+.al-field input[type=time] { font-size: 1.3rem; }
+.al-field select option { background: var(--card); color: var(--ink); }
+.alarm-box .hint { margin: 0; }
+.al-plan { margin: 0; font-weight: 700; }
+.al-pin { align-items: center; }
+.al-now { display: grid; justify-items: center; gap: 10px; text-align: center; padding: 12px 0; }
+.al-now strong { font-size: 1.2rem; }
+.al-count { font-size: clamp(3rem, 16vw, 5rem); line-height: 1; font-weight: 800; font-variant-numeric: tabular-nums; }
+.al-bell { font-size: 4.5rem; line-height: 1; animation: al-ring .4s ease-in-out infinite alternate; }
+@keyframes al-ring { from { transform: rotate(-14deg); } to { transform: rotate(14deg); } }
+@media (prefers-reduced-motion: reduce) { .al-bell { animation: none; } }
+/* Four tabs on a phone: icon above the word */
+@media (max-width: 520px) {
+  .view-tabs button { flex: 1 1 0; white-space: normal; border-radius: 16px; font-size: .8rem; line-height: 1.3; padding: 8px 2px; overflow: visible; }
+}

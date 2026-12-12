@@ -7,7 +7,7 @@
   <meta name="theme-color" content="#e3350d">
   <link rel="icon" href="icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="icon-180.png">
-  <link rel="stylesheet" href="css/style.css?v=6693526f">
+  <link rel="stylesheet" href="css/style.css?v=1757f4cb">
   <!-- The Piper voice library imports "onnxruntime-web" by name; this tells the browser where it is -->
   <script type="importmap">
     { "imports": { "onnxruntime-web": "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.18.0/dist/esm/ort.min.js" } }
@@ -56,6 +56,7 @@
     <button role="tab" data-view="games" data-i18n="view.games">🎮 Games</button>
     <button role="tab" data-view="players" data-i18n="view.players">👥 Players</button>
     <button role="tab" data-view="scores" data-i18n="view.scores">🏆 Leaderboard</button>
+    <button role="tab" data-view="alarm" data-i18n="view.alarm" hidden>⏰ Timer</button>
   </nav>
 
   <main>
@@ -95,6 +96,12 @@
       <div class="row">
         <button id="btn-scores-clear" data-i18n="scores.clear">Clear this list</button>
       </div>
+    </section>
+
+    <section id="sec-alarm" class="card needs-conn" data-view="alarm" hidden>
+      <h2 data-i18n="al.title">⏰ Timer and alarm</h2>
+      <p class="hint" data-i18n="al.hint"></p>
+      <div id="alarm-box" class="alarm-box"></div>
     </section>
 
     <section id="sec-music" class="card needs-conn" data-view="games">
@@ -305,6 +312,6 @@
     </li>
   </template>
 
-  <script type="module" src="js/app.js?v=6693526f"></script>
+  <script type="module" src="js/app.js?v=1757f4cb"></script>
 </body>
 </html>

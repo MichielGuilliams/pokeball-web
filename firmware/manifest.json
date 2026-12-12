@@ -1,6 +1,6 @@
 {
-    "version":  "0.7.40",
+    "version":  "0.7.42",
     "file":  "pokeball.bin",
-    "notes":  "New game: Who comes out? Throw or roll the ball and it calls one of your chosen Pokemon.",
+    "notes":  "Timer and alarm, with an optional pause of the ball afterwards. Who comes out? has its own colour.",
     "date":  "2026-12-12"
 }
