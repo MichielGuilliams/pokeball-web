@@ -427,3 +427,19 @@ footer { text-align: center; color: var(--muted); font-size: .85rem; padding: 8p
 @media (max-width: 520px) {
   .view-tabs button { flex: 1 1 0; white-space: normal; border-radius: 16px; font-size: .8rem; line-height: 1.3; padding: 8px 2px; overflow: visible; }
 }
+.game .paused { color: var(--muted); }
+
+/* Clock face on the timer tab */
+.clock { width: min(230px, 62vw); display: block; }
+.ck-face { fill: var(--bg); stroke: var(--ink); stroke-width: 5; }
+.ck-tick { stroke: var(--muted); stroke-width: 1; }
+.ck-tick.five { stroke: var(--ink); stroke-width: 2.5; }
+.ck-num { fill: var(--ink); font-size: 15px; font-weight: 700; }
+.ck-part { fill: var(--red); opacity: .55; }
+.ck-dot { fill: var(--red); stroke: var(--ink); stroke-width: 2; }
+.clock.rest .ck-part, .clock.rest .ck-dot { fill: #3b82f6; }
+.ck-h, .ck-m, .ck-s { stroke: var(--ink); stroke-linecap: round; }
+.ck-h { stroke-width: 7; } .ck-m { stroke-width: 4.5; } .ck-s { stroke: var(--red); stroke-width: 1.8; }
+.clock.rest .ck-s { stroke: #3b82f6; }
+.ck-pin { fill: var(--ink); }
+.al-time select { font-size: 1.3rem; }

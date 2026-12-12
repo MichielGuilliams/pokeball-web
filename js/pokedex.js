@@ -13,9 +13,9 @@
 // Events (CustomEvent detail):
 //   'status'  { state: 'listening' | 'loading' (pct) | 'transcribing' | 'thinking' | 'speaking' | 'sending' | 'idle' }
 //   'question' { text }      'answer' { text, pokemon, kind }      'error' { message }
-import { AdpcmState, adpcmDecode, adpcmEncode } from './adpcm.js?v=1757f4cb';
-import { allSpecies, answerFor, answerQuestion, loadPronunciations, notRecognised, rankPokemon, sayPokemon, spokenText, writtenNames } from './pokedex-brain.js?v=1757f4cb';
-import { VOICE_PRESETS, listenerInfo, requireVoiceWorker, loadListener, preloadNaturalVoice, preloadSpeaker, recogniseName, speak, transcribe, voiceFx } from './pokedex-speech.js?v=1757f4cb';
+import { AdpcmState, adpcmDecode, adpcmEncode } from './adpcm.js?v=ee6e6088';
+import { allSpecies, answerFor, answerQuestion, loadPronunciations, notRecognised, rankPokemon, sayPokemon, spokenText, writtenNames } from './pokedex-brain.js?v=ee6e6088';
+import { VOICE_PRESETS, listenerInfo, requireVoiceWorker, loadListener, preloadNaturalVoice, preloadSpeaker, recogniseName, speak, transcribe, voiceFx } from './pokedex-speech.js?v=ee6e6088';
 
 // Raise when the answer text or the voice processing changes: saved answers
 // then go to a new folder (the old ones are no longer used)
@@ -37,16 +37,20 @@ function trimQuiet(pcm) {
 
 // The English Pokédex voice rushes a text of one short word ("Mew!" in 0.17 s).
 // At the end of a sentence it takes its time, so the name is spoken after this
-// one and cut off at the pause in between (always 1.3 - 1.75 s from the start).
+// one and cut off at the pause in between (always 1.3 - 1.8 s from the start).
 const LEAD_IN = 'Look who is coming out of the ball. ... ';
-// The quietest 60 ms in that stretch -> { pcm, level (0-1), at (s) }
+// The FIRST quiet spot in that stretch, followed to its quietest 30 ms (before
+// an M or N the pause is hardly longer): names
+// like "Blip-bug" have an even quieter pause inside them.
+// -> { pcm, level (0-1), at (s) }
 export function cutLeadIn(pcm, rate = 16000) {
-  const win = Math.round(rate * 0.06), step = Math.round(rate * 0.01);
+  const win = Math.round(rate * 0.03), step = Math.round(rate * 0.01);
   let best = { level: Infinity, at: 0 };
-  for (let i = Math.round(rate * 1.3); i + win <= Math.min(pcm.length, rate * 1.75); i += step) {
+  for (let i = Math.round(rate * 1.3); i + win <= Math.min(pcm.length, rate * 1.8); i += step) {
     let m = 0;
     for (let j = i; j < i + win; j++) m = Math.max(m, Math.abs(pcm[j]));
     if (m < best.level) best = { level: m, at: i + (win >> 1) };
+    else if (best.level < 3300 && m > best.level + 1000) break;    // the name starts
   }
   const out = pcm.slice(best.at);
   let peak = 1;
@@ -563,7 +567,7 @@ export class Pokedex extends EventTarget {
       if (pcm.fellBack) return null;
       if (lead) {
         const cut = cutLeadIn(pcm);
-        if (cut.level < 0.12) pcm = cut.pcm;
+        if (cut.level < 0.15) pcm = cut.pcm;
         else {                                      // no pause heard: the name on its own
           pcm = await say(name);
           if (pcm.fellBack) return null;

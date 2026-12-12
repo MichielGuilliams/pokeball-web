@@ -249,7 +249,7 @@ function saveSilence(state, shipped) {
 export async function _silenceAll() {
   const asr = await loadListener();
   const { Tensor } = await import(LIB_TRANSFORMERS);
-  const names = await (await import('./pokedex-brain.js?v=1757f4cb')).writtenNames();
+  const names = await (await import('./pokedex-brain.js?v=ee6e6088')).writtenNames();
   if (!nameIndex) nameIndex = { ...(await buildNameIndex(asr, names)), key: names.length + ':0' };
   const quiet = decoderState(asr, Tensor, new Float32Array(16000));
   const walk = async (node) => {
@@ -359,7 +359,7 @@ function loadSpeaker() {
         window.module = { exports: {} };
         window.exports = window.module.exports;
         window.require = (name) => {
-          if (name === './ESpeak.js?v=1757f4cb') return ESpeak;
+          if (name === './ESpeak.js?v=ee6e6088') return ESpeak;
           throw new Error('meSpeak needs ' + name);
         };
         await loadScript(LIB_MESPEAK + 'src/index.js');
@@ -468,7 +468,7 @@ function pageImports() {
 function piperWorker() {
   if (!worker) {
     // The same "isolate" switch as the page, so the worker may use all cores too
-    const url = new URL('./piper-worker.js?v=1757f4cb' + (self.crossOriginIsolated ? '?isolate' : ''), import.meta.url);
+    const url = new URL('./piper-worker.js?v=ee6e6088' + (self.crossOriginIsolated ? '?isolate' : ''), import.meta.url);
     worker = new Worker(url, { type: 'module' });
     worker.onmessage = (e) => {
       const m = e.data, j = jobs.get(m.id);

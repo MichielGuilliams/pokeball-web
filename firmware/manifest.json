@@ -1,6 +1,6 @@
 {
-    "version":  "0.7.42",
+    "version":  "0.7.45",
     "file":  "pokeball.bin",
-    "notes":  "Timer and alarm, with an optional pause of the ball afterwards. Who comes out? has its own colour.",
+    "notes":  "The SD card no longer locks up: it runs at a safer speed and recovers after an error.",
     "date":  "2026-12-12"
 }

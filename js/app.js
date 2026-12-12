@@ -1,14 +1,14 @@
-import { PokeballBLE } from './pokeball-ble.js?v=1757f4cb';
-import { VoiceRecorder, playPcm } from './recorder.js?v=1757f4cb';
-import { t, tErr, gameName, gameDesc, getLang, setLang, applyStatic } from './i18n.js?v=1757f4cb';
-import { Pokedex } from './pokedex.js?v=1757f4cb';
-import { allSpecies } from './pokedex-brain.js?v=1757f4cb';
-import { matchGame } from './voice-games.js?v=1757f4cb';
-import { setVoiceFx, VOICE_FX_DEFAULTS, VOICE_PRESETS, presetOf } from './pokedex-speech.js?v=1757f4cb';
-import { FlightGame } from './flight.js?v=1757f4cb';
-import { RunnerGame } from './runner.js?v=1757f4cb';
-import { AlarmTab } from './alarm.js?v=1757f4cb';
-import { chosenPokemon, openPicker, pokemonList, pokemonPic } from './who.js?v=1757f4cb';
+import { PokeballBLE } from './pokeball-ble.js?v=ee6e6088';
+import { VoiceRecorder, playPcm } from './recorder.js?v=ee6e6088';
+import { t, tErr, gameName, gameDesc, getLang, setLang, applyStatic } from './i18n.js?v=ee6e6088';
+import { Pokedex } from './pokedex.js?v=ee6e6088';
+import { allSpecies } from './pokedex-brain.js?v=ee6e6088';
+import { matchGame } from './voice-games.js?v=ee6e6088';
+import { setVoiceFx, VOICE_FX_DEFAULTS, VOICE_PRESETS, presetOf } from './pokedex-speech.js?v=ee6e6088';
+import { FlightGame } from './flight.js?v=ee6e6088';
+import { RunnerGame } from './runner.js?v=ee6e6088';
+import { AlarmTab } from './alarm.js?v=ee6e6088';
+import { chosenPokemon, openPicker, pokemonList, pokemonPic } from './who.js?v=ee6e6088';
 
 const $ = (s) => document.querySelector(s);
 const ble = new PokeballBLE();
@@ -479,6 +479,11 @@ function renderGames() {
       const n = document.createElement('div');
       n.className = 'locked';
       n.textContent = t('lock.gameLocked');
+      el.appendChild(n);
+    } else if (alarm.onBreak) {
+      const n = document.createElement('div');
+      n.className = 'locked paused';
+      n.textContent = t('al.gamePaused');
       el.appendChild(n);
     } else if (disabled) {
       const n = document.createElement('div');

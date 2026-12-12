@@ -2,7 +2,7 @@
 // the ball can take after it. The ball does the work (also asleep or without
 // this website); it sends {"t":"alarm","in":s,"break":min,"ring":bool,"left":s}
 // when something changes, and the page counts down by itself in between.
-import { t, getLang } from './i18n.js?v=1757f4cb';
+import { t } from './i18n.js?v=ee6e6088';
 
 const QUICK = [5, 10, 15, 20, 30, 45, 60, 90];
 const BREAKS = [0, 5, 10, 15, 30, 60, 120, 180, 240, 480, 720];
@@ -21,7 +21,8 @@ export function clockText(s) {
   return h ? `${h}:${pad(m)}:${pad(s % 60)}` : `${m}:${pad(s % 60)}`;
 }
 const minText = (m) => (m < 60 ? t('al.min', { n: m }) : m % 60 ? t('al.hmin', { h: Math.floor(m / 60), n: m % 60 }) : t('al.hour', { n: m / 60 }));
-const timeText = (d) => d.toLocaleTimeString(getLang(), { hour: '2-digit', minute: '2-digit' });
+// (shown ring times get 2 s extra: whole seconds would turn 19:35 into 19:34)
+const timeText = (d) => `${pad(d.getHours())}:${pad(d.getMinutes())}`;   // always 24 hours
 
 // The next time the clock shows "19:30" (today or tomorrow)
 export function nextTime(hhmm, now = new Date()) {
@@ -31,6 +32,58 @@ export function nextTime(hhmm, now = new Date()) {
   d.setHours(Number(m[1]), Number(m[2]), 0, 0);
   if (d <= now) d.setDate(d.getDate() + 1);
   return d;
+}
+
+// ---------------------------------------------------------------- clock face
+
+const svg = (tag, attrs = {}, ...kids) => {
+  const e = document.createElementNS('http://www.w3.org/2000/svg', tag);
+  for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
+  e.append(...kids);
+  return e;
+};
+const onCircle = (turn, r) => [100 + r * Math.sin(turn * 2 * Math.PI), 100 - r * Math.cos(turn * 2 * Math.PI)];
+
+// A clock with hands. draw({ at, end, cls, seconds }): the hands show the Date
+// at; with end (later) the coloured part is the time still to go, on the
+// minute scale for the last hour, before that a dot at the hour it ends.
+export function clockFace() {
+  const part = svg('path', { class: 'ck-part' }), dot = svg('circle', { class: 'ck-dot', r: 8 });
+  const hand = (cls, y) => svg('line', { class: cls, x1: 100, y1: 100, x2: 100, y2: y });
+  const h = hand('ck-h', 54), m = hand('ck-m', 30), s = hand('ck-s', 24);
+  const ticks = [], nums = [];
+  for (let i = 0; i < 60; i++) {
+    const [x1, y1] = onCircle(i / 60, 94), [x2, y2] = onCircle(i / 60, i % 5 ? 91 : 87);
+    ticks.push(svg('line', { class: i % 5 ? 'ck-tick' : 'ck-tick five', x1, y1, x2, y2 }));
+  }
+  for (let i = 1; i <= 12; i++) {
+    const [x, y] = onCircle(i / 12, 76);
+    nums.push(svg('text', { class: 'ck-num', x, y, 'text-anchor': 'middle', 'dominant-baseline': 'central' }, String(i)));
+  }
+  const el = svg('svg', { class: 'clock', viewBox: '0 0 200 200', role: 'img' },
+    svg('circle', { class: 'ck-face', cx: 100, cy: 100, r: 97 }), part, ...ticks, ...nums, dot, h, m, s, svg('circle', { class: 'ck-pin', cx: 100, cy: 100, r: 5 }));
+  const draw = ({ at, end = null, cls = '', seconds = true }) => {
+    const sec = at.getSeconds(), min = at.getMinutes() + sec / 60, hour = (at.getHours() % 12) + min / 60;
+    h.setAttribute('transform', `rotate(${hour * 30} 100 100)`);
+    m.setAttribute('transform', `rotate(${min * 6} 100 100)`);
+    s.setAttribute('transform', `rotate(${sec * 6} 100 100)`);
+    s.style.display = seconds ? '' : 'none';
+    const left = end ? (end - at) / 3600000 : 0;      // hours
+    let d = '';
+    if (left > 0 && left < 0.9999) {
+      const [x1, y1] = onCircle(min / 60, 94), [x2, y2] = onCircle(min / 60 + left, 94);
+      d = `M100 100L${x1} ${y1}A94 94 0 ${left > 0.5 ? 1 : 0} 1 ${x2} ${y2}Z`;
+    } else if (left >= 0.9999 && left < 1.0001) d = 'M100 6A94 94 0 1 1 99.9 6Z';
+    part.setAttribute('d', d);
+    dot.style.display = left > 1.0001 ? '' : 'none';
+    if (left > 1.0001) {
+      const [x, y] = onCircle(((end.getHours() % 12) + end.getMinutes() / 60) / 12, 60);
+      dot.setAttribute('cx', x); dot.setAttribute('cy', y);
+    }
+    el.setAttribute('class', `clock ${cls}`);
+    el.setAttribute('aria-label', timeText(at));
+  };
+  return { el, draw };
 }
 
 export class AlarmTab {
@@ -70,7 +123,17 @@ export class AlarmTab {
       else if (this.shown === 'break') this.big.textContent = this.breakLeft;
     }
     if (this.when) this.when.textContent = this.whenText();
+    this.drawClock();
     if (s.until && s.until <= now) { s.until = 0; this.render(); this.onChange(); }
+  }
+
+  drawClock() {
+    if (!this.clock) return;
+    const s = this.state, now = new Date(), later = (ms) => new Date(now.getTime() + ms - performance.now());
+    if (this.shown === 'set') this.clock.draw({ at: now, end: later(s.at) });
+    else if (this.shown === 'break') this.clock.draw({ at: now, end: later(s.until), cls: 'rest' });
+    else if (this.choice.mode === 'timer') this.clock.draw({ at: now, end: new Date(now.getTime() + this.seconds() * 1000) });
+    else this.clock.draw({ at: nextTime(this.choice.time) || now, seconds: false });     // the chosen time itself
   }
 
   save() { try { localStorage.setItem(KEY, JSON.stringify(this.choice)); } catch { /* private mode */ } }
@@ -87,11 +150,11 @@ export class AlarmTab {
     if (!s) return t('al.invalid');
     const d = new Date(Date.now() + s * 1000);
     const day = d.getDate() === new Date().getDate() ? 'al.today' : 'al.tomorrow';
-    return t(this.choice.brk ? 'al.planBreak' : 'al.plan', { day: t(day), time: timeText(d), brk: minText(this.choice.brk) });
+    return t(this.choice.brk ? 'al.planBreak' : 'al.plan', { day: t(day), time: timeText(new Date(d.getTime() + 2000)), brk: minText(this.choice.brk) });
   }
 
   render() {
-    this.big = this.when = null;
+    this.big = this.when = this.clock = null;
     this.shown = '';
     const s = this.state;
     if (!s) { this.box.replaceChildren(); return; }
@@ -112,9 +175,10 @@ export class AlarmTab {
     if (s.until) {
       this.shown = 'break';
       this.big = el('div', { className: 'al-count' });
+      this.clock = clockFace();
       const end = button('al.endBreak', { cmd: 'end_break' });
       end.disabled = locked;
-      this.box.replaceChildren(el('div', { className: 'al-now' }, el('strong', { textContent: t('al.onBreak') }), this.big,
+      this.box.replaceChildren(el('div', { className: 'al-now' }, el('strong', { textContent: t('al.onBreak') }), this.clock.el, this.big,
         el('p', { className: 'hint', textContent: t('al.onBreakHint') }), end), ...pin);
       this.tick();
       return;
@@ -122,10 +186,11 @@ export class AlarmTab {
     if (s.at) {
       this.shown = 'set';
       this.big = el('div', { className: 'al-count' });
+      this.clock = clockFace();
       const cancel = button('al.cancel', { cmd: 'cancel_alarm' }, 'danger');
       cancel.disabled = locked;
       const at = new Date(Date.now() + s.at - performance.now());
-      this.box.replaceChildren(el('div', { className: 'al-now' }, el('strong', { textContent: t('al.goesOff', { time: timeText(at) }) }), this.big,
+      this.box.replaceChildren(el('div', { className: 'al-now' }, el('strong', { textContent: t('al.goesOff', { time: timeText(new Date(at.getTime() + 2000)) }) }), this.clock.el, this.big,
         el('p', { className: 'hint', textContent: s.brk ? t('al.thenBreak', { brk: minText(s.brk) }) : t('al.noBreak') }), cancel), ...pin);
       this.tick();
       return;
@@ -141,7 +206,8 @@ export class AlarmTab {
     };
     this.when = el('p', { className: 'al-plan' });
     const start = el('button', { type: 'button', className: 'primary big', textContent: t('al.start') });
-    const update = () => { this.save(); this.when.textContent = this.whenText(); start.disabled = locked || !this.seconds(); };
+    const update = () => { this.save(); this.when.textContent = this.whenText(); start.disabled = !this.seconds(); this.drawClock(); };
+    this.clock = clockFace();
 
     let pick;
     if (c.mode === 'timer') {
@@ -156,9 +222,18 @@ export class AlarmTab {
       mark();
       pick = el('div', {}, el('div', { className: 'score-tabs' }, ...quick), el('label', { className: 'al-field' }, t('al.minutes') + ' ', own));
     } else {
-      const time = el('input', { type: 'time', value: c.time, required: true });
-      time.addEventListener('input', () => { c.time = time.value; update(); });
-      pick = el('label', { className: 'al-field' }, t('al.time') + ' ', time);
+      // Own lists instead of a time field: that one shows AM/PM on some computers
+      const [hh, mm] = /^\d\d:\d\d$/.test(c.time) ? c.time.split(':') : ['19', '00'];
+      const list = (n, value, label) => {
+        const l = el('select');
+        for (let i = 0; i < n; i++) l.add(new Option(pad(i), pad(i)));
+        l.value = value;
+        l.setAttribute('aria-label', label);
+        l.addEventListener('change', () => { c.time = `${h.value}:${m.value}`; update(); });
+        return l;
+      };
+      const h = list(24, hh, t('al.hours')), m = list(60, mm, t('al.minutes'));
+      pick = el('div', { className: 'al-field al-time' }, t('al.time') + ' ', h, ':', m);
     }
     const brk = el('select');
     for (const m of BREAKS) brk.add(new Option(m ? minText(m) : t('al.breakNone'), m));
@@ -167,9 +242,9 @@ export class AlarmTab {
     brk.addEventListener('change', () => { c.brk = Number(brk.value); update(); });
 
     start.addEventListener('click', () => this.command({ cmd: 'set_alarm', in: this.seconds(), break: c.brk }));
-    this.box.replaceChildren(el('div', { className: 'score-tabs', role: 'group' }, mode('timer', 'al.timer'), mode('alarm', 'al.alarm')), pick,
+    this.box.replaceChildren(el('div', { className: 'score-tabs', role: 'group' }, mode('timer', 'al.timer'), mode('alarm', 'al.alarm')), el('div', { className: 'al-now' }, this.clock.el), pick,
       el('label', { className: 'al-field' }, t('al.break') + ' ', brk), el('p', { className: 'hint', textContent: t('al.breakHint') }),
-      this.when, ...pin, start);
+      this.when, ...(locked ? [el('p', { className: 'hint', textContent: t('al.pinLater') })] : []), start);
     update();
   }
 
