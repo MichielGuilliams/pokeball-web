@@ -1,14 +1,14 @@
-import { PokeballBLE } from './pokeball-ble.js?v=5644b999';
-import { VoiceRecorder, playPcm } from './recorder.js?v=5644b999';
-import { t, tErr, gameName, gameDesc, getLang, setLang, applyStatic } from './i18n.js?v=5644b999';
-import { Pokedex } from './pokedex.js?v=5644b999';
-import { allSpecies } from './pokedex-brain.js?v=5644b999';
-import { matchGame } from './voice-games.js?v=5644b999';
-import { setVoiceFx, VOICE_FX_DEFAULTS, VOICE_PRESETS, presetOf } from './pokedex-speech.js?v=5644b999';
-import { FlightGame } from './flight.js?v=5644b999';
-import { RunnerGame } from './runner.js?v=5644b999';
-import { AlarmTab } from './alarm.js?v=5644b999';
-import { chosenPokemon, openPicker, pokemonList, pokemonPic } from './who.js?v=5644b999';
+import { PokeballBLE } from './pokeball-ble.js?v=57fba7f8';
+import { VoiceRecorder, playPcm } from './recorder.js?v=57fba7f8';
+import { t, tErr, gameName, gameDesc, getLang, setLang, applyStatic } from './i18n.js?v=57fba7f8';
+import { Pokedex } from './pokedex.js?v=57fba7f8';
+import { allSpecies } from './pokedex-brain.js?v=57fba7f8';
+import { matchGame } from './voice-games.js?v=57fba7f8';
+import { setVoiceFx, VOICE_FX_DEFAULTS, VOICE_PRESETS, presetOf } from './pokedex-speech.js?v=57fba7f8';
+import { FlightGame } from './flight.js?v=57fba7f8';
+import { RunnerGame } from './runner.js?v=57fba7f8';
+import { AlarmTab } from './alarm.js?v=57fba7f8';
+import { chosenPokemon, openPicker, pokemonList, pokemonPic } from './who.js?v=57fba7f8';
 
 const $ = (s) => document.querySelector(s);
 const ble = new PokeballBLE();
@@ -123,6 +123,7 @@ ble.addEventListener('disconnected', () => {
   state.conn = 'none';
   state.info = null;
   state.lock = null;
+  lowBatteryShown = false;
   renderLock();
   who.run?.abort.abort();
   who.out = null;
@@ -163,7 +164,7 @@ function handleMessage(m) {
       runner?.hop(m);
       break;
     case 'sleeping':   // the ball goes to sleep (no activity, or the sleep button) and drops the connection
-      toast(t('sleep.going'), 8000);
+      toast(t(m.why === 'battery' ? 'battery.empty' : 'sleep.going'), m.why === 'battery' ? 20000 : 8000);
       break;
     case 'sensors':   // every 10 s: temperature and battery (fields only when measured)
       if (state.info) {
@@ -326,6 +327,7 @@ $('#usb-drive').addEventListener('change', (e) => safe(async () => {
 }));
 
 // Battery: header icon + line in the settings menu (only when the ball measures it)
+let lowBatteryShown = false;
 function renderBattery() {
   const sl = state.conn === 'connected' ? state.info?.slept : null;
   for (const el of document.querySelectorAll('.sleep-row')) el.hidden = !sl;
@@ -352,6 +354,8 @@ function renderBattery() {
   box.title = `${t('settings.battery')}: ${txt}`;
   $('#sum-power').textContent = `${i.chg ? '⚡ ' : ''}${pct}%`;
   $('#battery-line').textContent = txt;
+  // Once per connection; the ball says it itself too (0.7.49)
+  if (pct <= 10 && !i.chg && !lowBatteryShown) { lowBatteryShown = true; toast(t('battery.low', { pct }), 10000); }
 }
 
 // Temperature from the motion sensor chip (only when it is connected)

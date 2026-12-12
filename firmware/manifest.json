@@ -1,6 +1,6 @@
 {
-    "version":  "0.7.48",
+    "version":  "0.7.49",
     "file":  "pokeball.bin",
-    "notes":  "Hot Potato no longer says a name at the start.",
+    "notes":  "The ball says when its battery is almost empty, and checks the PIN itself.",
     "date":  "2026-12-12"
 }

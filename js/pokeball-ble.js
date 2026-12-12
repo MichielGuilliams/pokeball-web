@@ -1,5 +1,7 @@
 // Web Bluetooth client for the Pokeball firmware. Protocol: docs/PROTOCOL.md
 
+import { getLang } from './i18n.js?v=57fba7f8';
+
 const uuid = (n) => `c0deba11-${n}-4f6b-9b5e-706f6b656261`;
 export const SVC_UUID = uuid('0001');
 const STATUS_UUID = uuid('0002');
@@ -77,7 +79,8 @@ export class PokeballBLE extends EventTarget {
     this.dispatchEvent(new Event('connected'));
     // apple: iPad/iPhone/Mac only accept a slower connection interval (15 ms+);
     // everything else gets the fast one (firmware >= 0.7.19)
-    await this.command({ cmd: 'get_info', time: Math.floor(Date.now() / 1000), apple: PokeballBLE.apple() });
+    // lang: for what the ball says by itself, like "battery almost empty" (0.7.49)
+    await this.command({ cmd: 'get_info', time: Math.floor(Date.now() / 1000), apple: PokeballBLE.apple(), lang: getLang() });
   }
 
   disconnect() {
