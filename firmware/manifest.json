@@ -1,6 +1,6 @@
 {
-    "version":  "0.7.45",
+    "version":  "0.7.46",
     "file":  "pokeball.bin",
-    "notes":  "The SD card no longer locks up: it runs at a safer speed and recovers after an error.",
+    "notes":  "Who comes out?: the button no longer calls a Pokemon back while or right after it comes out.",
     "date":  "2026-12-12"
 }
