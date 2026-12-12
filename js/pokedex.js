@@ -13,9 +13,9 @@
 // Events (CustomEvent detail):
 //   'status'  { state: 'listening' | 'loading' (pct) | 'transcribing' | 'thinking' | 'speaking' | 'sending' | 'idle' }
 //   'question' { text }      'answer' { text, pokemon, kind }      'error' { message }
-import { AdpcmState, adpcmDecode, adpcmEncode } from './adpcm.js?v=57fba7f8';
-import { allSpecies, answerFor, answerQuestion, loadPronunciations, notRecognised, rankPokemon, sayPokemon, spokenText, writtenNames } from './pokedex-brain.js?v=57fba7f8';
-import { VOICE_PRESETS, listenerInfo, requireVoiceWorker, loadListener, preloadNaturalVoice, preloadSpeaker, recogniseName, speak, transcribe, voiceFx } from './pokedex-speech.js?v=57fba7f8';
+import { AdpcmState, adpcmDecode, adpcmEncode } from './adpcm.js?v=0ab87150';
+import { allSpecies, answerFor, answerQuestion, loadPronunciations, notRecognised, rankPokemon, sayPokemon, spokenText, writtenNames } from './pokedex-brain.js?v=0ab87150';
+import { VOICE_PRESETS, listenerInfo, requireVoiceWorker, loadListener, preloadNaturalVoice, preloadSpeaker, recogniseName, speak, transcribe, voiceFx } from './pokedex-speech.js?v=0ab87150';
 
 // Raise when the answer text or the voice processing changes: saved answers
 // then go to a new folder (the old ones are no longer used)
@@ -25,6 +25,9 @@ const PLAIN_VERSION = { en: 3, nl: 2 };   // en 3 / nl 2: pronunciation of all 1
 
 // Same for the names alone ("Who comes out?")
 const NAMES_VERSION = 1;
+// The Dutch voice rushes a single word: the ball plays the names slower than
+// the answers, with the same voice effects (speed x this, the ball goes down to 0.6)
+const NAME_SPEED = { en: 1, nl: 0.75 };
 
 // Without the silence before and after the voice (keeps 20 ms / 80 ms)
 function trimQuiet(pcm) {
@@ -548,7 +551,8 @@ export class Pokedex extends EventTarget {
   // A running game goes on with the new list by itself.
   async sendNameList(slugs, lang = this.getLang()) {
     const f = this._playFx(lang) || { pitch: 1, speed: 1, robot: 0, metallic: 0 };
-    const text = [`${this.nameFolder(lang)} ${f.pitch} ${f.speed} ${f.robot} ${f.metallic}`, ...slugs].join('\n') + '\n';
+    const speed = Math.max(0.6, f.speed * (NAME_SPEED[lang] ?? 1)).toFixed(2);
+    const text = [`${this.nameFolder(lang)} ${f.pitch} ${speed} ${f.robot} ${f.metallic}`, ...slugs].join('\n') + '\n';
     await this._exclusive(() => this.ble.transfer('file', new TextEncoder().encode(text), { path: 'whocomes.txt' }));
   }
 
