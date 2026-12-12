@@ -7,7 +7,7 @@
   <meta name="theme-color" content="#e3350d">
   <link rel="icon" href="icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="icon-180.png">
-  <link rel="stylesheet" href="css/style.css?v=18f64a17">
+  <link rel="stylesheet" href="css/style.css?v=5644b999">
   <!-- The Piper voice library imports "onnxruntime-web" by name; this tells the browser where it is -->
   <script type="importmap">
     { "imports": { "onnxruntime-web": "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.18.0/dist/esm/ort.min.js" } }
@@ -100,6 +100,10 @@
 
     <section id="sec-alarm" class="card needs-conn" data-view="alarm" hidden>
       <h2 data-i18n="al.title">⏰ Timer and alarm</h2>
+      <div id="parent-bar" class="parent-bar" hidden>
+        <span data-i18n="lock.parentOn">🔓 Parent mode is on</span>
+        <button id="btn-parent-off" type="button" class="primary" data-i18n="lock.parentOff">🔒 Leave parent mode</button>
+      </div>
       <p class="hint" data-i18n="al.hint"></p>
       <div id="alarm-box" class="alarm-box"></div>
     </section>
@@ -186,7 +190,7 @@
       </div>
     </details>
 
-    <details class="card group lockable" data-group="motion">
+    <details class="card group lockable parents" data-group="motion">
       <summary><span class="g-icon">🎯</span><span class="g-title" data-i18n="settings.motion">Motion sensor</span><span id="sum-motion" class="g-val"></span></summary>
       <div class="needs-conn">
         <dl class="facts">
@@ -236,7 +240,7 @@
       </div>
     </details>
 
-    <details id="dex-group" class="card group" data-group="dex" hidden>
+    <details id="dex-group" class="card group parents" data-group="dex" hidden>
       <summary><span class="g-icon">📚</span><span class="g-title" data-i18n="dex.title">Pokémon list</span><span id="sum-dex" class="g-val"></span></summary>
       <div class="needs-conn">
         <div id="dex-ball">
@@ -276,7 +280,7 @@
       </div>
     </details>
 
-    <details id="usb-group" class="card group lockable" data-group="usb" hidden>
+    <details id="usb-group" class="card group lockable parents" data-group="usb" hidden>
       <summary><span class="g-icon">💾</span><span class="g-title" data-i18n="usb.title">USB drive</span><span id="sum-usb" class="g-val"></span></summary>
       <div class="needs-conn">
         <label class="check"><span data-i18n="usb.check">Show the SD card as a USB drive</span><input id="usb-drive" type="checkbox"></label>
@@ -285,7 +289,7 @@
       </div>
     </details>
 
-    <details class="card group lockable" data-group="device">
+    <details class="card group lockable parents" data-group="device">
       <summary><span class="g-icon">⬆</span><span class="g-title" data-i18n="fw.group">Firmware &amp; hardware</span><span id="sum-device" class="g-val"></span></summary>
       <div class="needs-conn">
         <p id="fw-text" class="hint" data-i18n="fw.checking">Checking for updates…</p>
@@ -313,6 +317,6 @@
     </li>
   </template>
 
-  <script type="module" src="js/app.js?v=18f64a17"></script>
+  <script type="module" src="js/app.js?v=5644b999"></script>
 </body>
 </html>

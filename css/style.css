@@ -288,6 +288,9 @@ button.big { font-size: 1.1rem; padding: 14px 20px; flex: 1; }
 .lock-games input, .lock-box .check input { width: 22px; height: 22px; accent-color: var(--red); }
 .lock-banner { text-align: center; font-weight: 600; }
 .lock-banner[hidden] { display: none; }
+/* Settings for parents: only after the PIN (no PIN set: always) */
+body.no-parent .parents { display: none; }
+body.no-parent #btn-menu.has-update::after { display: none; }
 body.ball-locked main .card { opacity: .45; pointer-events: none; }
 body.ball-locked .lockable > div { opacity: .45; pointer-events: none; }
 .game .locked { font-size: .8rem; font-weight: 700; color: var(--red); }
@@ -404,6 +407,10 @@ footer { text-align: center; color: var(--muted); font-size: .85rem; padding: 8p
 @media (prefers-reduced-motion: reduce) { .who-pic.out img { animation: none; } .who-pic.back img { animation-duration: .01s; } }
 
 /* Timer and alarm */
+.parent-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 14px;
+  padding: 10px 12px; border: 2px solid var(--red); border-radius: var(--radius); font-weight: 700; }
+.parent-bar[hidden] { display: none; }
+.parent-bar button { min-height: 48px; }
 .alarm-box { display: grid; gap: 12px; }
 .alarm-box .score-tabs { margin: 0; }
 .alarm-box .score-tabs button { min-height: 44px; }

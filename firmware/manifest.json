@@ -1,6 +1,6 @@
 {
-    "version":  "0.7.47",
+    "version":  "0.7.48",
     "file":  "pokeball.bin",
-    "notes":  "Much better detection of throws, jumps and rolls.",
+    "notes":  "Hot Potato no longer says a name at the start.",
     "date":  "2026-12-12"
 }

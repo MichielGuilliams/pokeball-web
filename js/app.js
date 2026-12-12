@@ -1,14 +1,14 @@
-import { PokeballBLE } from './pokeball-ble.js?v=18f64a17';
-import { VoiceRecorder, playPcm } from './recorder.js?v=18f64a17';
-import { t, tErr, gameName, gameDesc, getLang, setLang, applyStatic } from './i18n.js?v=18f64a17';
-import { Pokedex } from './pokedex.js?v=18f64a17';
-import { allSpecies } from './pokedex-brain.js?v=18f64a17';
-import { matchGame } from './voice-games.js?v=18f64a17';
-import { setVoiceFx, VOICE_FX_DEFAULTS, VOICE_PRESETS, presetOf } from './pokedex-speech.js?v=18f64a17';
-import { FlightGame } from './flight.js?v=18f64a17';
-import { RunnerGame } from './runner.js?v=18f64a17';
-import { AlarmTab } from './alarm.js?v=18f64a17';
-import { chosenPokemon, openPicker, pokemonList, pokemonPic } from './who.js?v=18f64a17';
+import { PokeballBLE } from './pokeball-ble.js?v=5644b999';
+import { VoiceRecorder, playPcm } from './recorder.js?v=5644b999';
+import { t, tErr, gameName, gameDesc, getLang, setLang, applyStatic } from './i18n.js?v=5644b999';
+import { Pokedex } from './pokedex.js?v=5644b999';
+import { allSpecies } from './pokedex-brain.js?v=5644b999';
+import { matchGame } from './voice-games.js?v=5644b999';
+import { setVoiceFx, VOICE_FX_DEFAULTS, VOICE_PRESETS, presetOf } from './pokedex-speech.js?v=5644b999';
+import { FlightGame } from './flight.js?v=5644b999';
+import { RunnerGame } from './runner.js?v=5644b999';
+import { AlarmTab } from './alarm.js?v=5644b999';
+import { chosenPokemon, openPicker, pokemonList, pokemonPic } from './who.js?v=5644b999';
 
 const $ = (s) => document.querySelector(s);
 const ble = new PokeballBLE();
@@ -115,6 +115,7 @@ ble.addEventListener('connected', () => {
   document.body.classList.add('connected');
   state.conn = 'connected';
   renderConn();
+  renderLock();
 });
 
 ble.addEventListener('disconnected', () => {
@@ -554,6 +555,11 @@ setInterval(() => { if (alarm.onBreak) renderBanner(); }, 1000);
 
 // ------------------------------------------------------------ parental lock
 
+$('#btn-parent-off').addEventListener('click', () => safe(async () => {
+  await ble.command({ cmd: 'relock' });
+  toast(t('lock.parentLeft'));
+}));
+
 // The ball keeps the PIN and the locks ({t:'lock'}); after the right PIN this
 // connection may change them (until it disconnects or "Lock settings")
 function renderLock() {
@@ -562,6 +568,10 @@ function renderLock() {
   $('#lock-group').hidden = !state.lock;
   const locked = !!L && L.all && !L.auth;
   document.body.classList.toggle('ball-locked', locked);
+  // Parent mode: the PIN was given, or the ball has none. A connected ball that
+  // doesn't tell (old firmware) shows everything, or it could not be updated
+  document.body.classList.toggle('no-parent', state.conn !== 'connected' || (!!L && !L.auth));
+  $('#parent-bar').hidden = !(L && L.pin && L.auth);     // on the Timer tab
   if (!L) { $('#sum-lock').textContent = ''; return; }
   $('#sum-lock').textContent = !L.pin ? t('lock.off') : L.all ? t('lock.sumAll') : L.games.length ? t('lock.sumGames', { n: L.games.length }) : t('lock.sumNone');
 
@@ -595,7 +605,8 @@ function renderLock() {
     const go = () => ble.command({ cmd: 'unlock', pin: a.value }).then(() => { a.value = ''; });
     a.addEventListener('keydown', (e) => { if (e.key === 'Enter') safe(go); });
     box.replaceChildren(el('p', { textContent: L.all ? t('lock.statusAll') : L.games.length ? t('lock.statusGames', { n: L.games.length }) : t('lock.statusNone') }),
-      a, el('div', { className: 'row' }, button('lock.unlock', go, 'primary')));
+      a, el('div', { className: 'row' }, button('lock.unlock', go, 'primary')),
+      el('p', { className: 'hint', textContent: t('lock.parentHint') }));
     return;
   }
   // Unlocked: choose what is locked
