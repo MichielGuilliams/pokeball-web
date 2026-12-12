@@ -6,8 +6,8 @@
 // Pictures come straight from PokéAPI's sprite collection (nothing is stored
 // here): the tiny game sprite first, then the artwork (~150 KB) on top of it,
 // only for tiles that are on screen.
-import { allSpecies, writtenNames } from './pokedex-brain.js?v=0ab87150';
-import { t } from './i18n.js?v=0ab87150';
+import { allSpecies, writtenNames } from './pokedex-brain.js?v=e51bd4ef';
+import { t } from './i18n.js?v=e51bd4ef';
 
 const SPRITES = 'https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/';
 export const smallPic = (id) => `${SPRITES}${id}.png`;

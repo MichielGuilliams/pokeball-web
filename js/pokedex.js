@@ -13,9 +13,9 @@
 // Events (CustomEvent detail):
 //   'status'  { state: 'listening' | 'loading' (pct) | 'transcribing' | 'thinking' | 'speaking' | 'sending' | 'idle' }
 //   'question' { text }      'answer' { text, pokemon, kind }      'error' { message }
-import { AdpcmState, adpcmDecode, adpcmEncode } from './adpcm.js?v=0ab87150';
-import { allSpecies, answerFor, answerQuestion, loadPronunciations, notRecognised, rankPokemon, sayPokemon, spokenText, writtenNames } from './pokedex-brain.js?v=0ab87150';
-import { VOICE_PRESETS, listenerInfo, requireVoiceWorker, loadListener, preloadNaturalVoice, preloadSpeaker, recogniseName, speak, transcribe, voiceFx } from './pokedex-speech.js?v=0ab87150';
+import { AdpcmState, adpcmDecode, adpcmEncode } from './adpcm.js?v=e51bd4ef';
+import { allSpecies, answerFor, answerQuestion, loadPronunciations, notRecognised, rankPokemon, sayPokemon, spokenText, writtenNames } from './pokedex-brain.js?v=e51bd4ef';
+import { VOICE_PRESETS, listenerInfo, requireVoiceWorker, loadListener, preloadNaturalVoice, preloadSpeaker, recogniseName, speak, transcribe, voiceFx } from './pokedex-speech.js?v=e51bd4ef';
 
 // Raise when the answer text or the voice processing changes: saved answers
 // then go to a new folder (the old ones are no longer used)
@@ -25,9 +25,6 @@ const PLAIN_VERSION = { en: 3, nl: 2 };   // en 3 / nl 2: pronunciation of all 1
 
 // Same for the names alone ("Who comes out?")
 const NAMES_VERSION = 1;
-// The Dutch voice rushes a single word: the ball plays the names slower than
-// the answers, with the same voice effects (speed x this, the ball goes down to 0.6)
-const NAME_SPEED = { en: 1, nl: 0.75 };
 
 // Without the silence before and after the voice (keeps 20 ms / 80 ms)
 function trimQuiet(pcm) {
@@ -551,8 +548,7 @@ export class Pokedex extends EventTarget {
   // A running game goes on with the new list by itself.
   async sendNameList(slugs, lang = this.getLang()) {
     const f = this._playFx(lang) || { pitch: 1, speed: 1, robot: 0, metallic: 0 };
-    const speed = Math.max(0.6, f.speed * (NAME_SPEED[lang] ?? 1)).toFixed(2);
-    const text = [`${this.nameFolder(lang)} ${f.pitch} ${speed} ${f.robot} ${f.metallic}`, ...slugs].join('\n') + '\n';
+    const text = [`${this.nameFolder(lang)} ${f.pitch} ${f.speed} ${f.robot} ${f.metallic}`, ...slugs].join('\n') + '\n';
     await this._exclusive(() => this.ble.transfer('file', new TextEncoder().encode(text), { path: 'whocomes.txt' }));
   }
 
@@ -588,7 +584,7 @@ export class Pokedex extends EventTarget {
         if (i + 1 < slugs.length) { next = make(slugs[i + 1]); next.catch(() => {}); }   // made while this one is sent
         if (!bytes) {
           failed.push(slugs[i]);
-          if (failed.length >= 5) throw new Error(lang === 'nl' ? 'De Pokédex-stem kon niet laden' : 'The Pokédex voice could not be loaded');
+          if (failed.length >= 5) throw new Error(this.getLang() === 'nl' ? 'De Pokédex-stem kon niet laden' : 'The Pokédex voice could not be loaded');
           continue;
         }
         await this._exclusive(() => this.ble.transfer('dex', bytes, { path: `${dir}/${slugs[i]}.adp`, signal }));

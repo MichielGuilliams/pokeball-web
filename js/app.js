@@ -1,14 +1,14 @@
-import { PokeballBLE } from './pokeball-ble.js?v=0ab87150';
-import { VoiceRecorder, playPcm } from './recorder.js?v=0ab87150';
-import { t, tErr, gameName, gameDesc, getLang, setLang, applyStatic } from './i18n.js?v=0ab87150';
-import { Pokedex } from './pokedex.js?v=0ab87150';
-import { allSpecies } from './pokedex-brain.js?v=0ab87150';
-import { matchGame } from './voice-games.js?v=0ab87150';
-import { setVoiceFx, VOICE_FX_DEFAULTS, VOICE_PRESETS, presetOf } from './pokedex-speech.js?v=0ab87150';
-import { FlightGame } from './flight.js?v=0ab87150';
-import { RunnerGame } from './runner.js?v=0ab87150';
-import { AlarmTab } from './alarm.js?v=0ab87150';
-import { chosenPokemon, openPicker, pokemonList, pokemonPic } from './who.js?v=0ab87150';
+import { PokeballBLE } from './pokeball-ble.js?v=e51bd4ef';
+import { VoiceRecorder, playPcm } from './recorder.js?v=e51bd4ef';
+import { t, tErr, gameName, gameDesc, getLang, setLang, applyStatic } from './i18n.js?v=e51bd4ef';
+import { Pokedex } from './pokedex.js?v=e51bd4ef';
+import { allSpecies } from './pokedex-brain.js?v=e51bd4ef';
+import { matchGame } from './voice-games.js?v=e51bd4ef';
+import { setVoiceFx, VOICE_FX_DEFAULTS, VOICE_PRESETS, presetOf } from './pokedex-speech.js?v=e51bd4ef';
+import { FlightGame } from './flight.js?v=e51bd4ef';
+import { RunnerGame } from './runner.js?v=e51bd4ef';
+import { AlarmTab } from './alarm.js?v=e51bd4ef';
+import { chosenPokemon, openPicker, pokemonList, pokemonPic } from './who.js?v=e51bd4ef';
 
 const $ = (s) => document.querySelector(s);
 const ble = new PokeballBLE();
@@ -734,7 +734,8 @@ async function startWho() {
 }
 
 async function recordWho(run) {
-  const lang = getLang(), signal = run.abort.signal;
+  // Always the English voice, also on the Dutch website: it says the names right
+  const lang = 'en', signal = run.abort.signal;
   who.list = await pokemonList();
   const saved = await pokedex.savedNames(lang);
   const want = [...chosenPokemon()];
