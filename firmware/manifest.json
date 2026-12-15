@@ -1,6 +1,6 @@
 {
-    "version":  "0.7.50",
+    "version":  "0.7.55",
     "file":  "pokeball.bin",
-    "notes":  "Bug fixes for reconnect, audio, sleep, motion and uploads; faster voice effects; offline game cycling skips website-only games",
+    "notes":  "Keep BLE advertising while connected; new device takes over cleanly",
     "date":  "2026-12-15"
 }

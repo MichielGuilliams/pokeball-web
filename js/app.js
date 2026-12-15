@@ -1,14 +1,15 @@
-import { PokeballBLE } from './pokeball-ble.js?v=458be0e7';
-import { VoiceRecorder, playPcm } from './recorder.js?v=458be0e7';
-import { t, tErr, gameName, gameDesc, getLang, setLang, applyStatic } from './i18n.js?v=458be0e7';
-import { Pokedex } from './pokedex.js?v=458be0e7';
-import { allSpecies } from './pokedex-brain.js?v=458be0e7';
-import { matchGame } from './voice-games.js?v=458be0e7';
-import { setVoiceFx, VOICE_FX_DEFAULTS, VOICE_PRESETS, presetOf } from './pokedex-speech.js?v=458be0e7';
-import { FlightGame } from './flight.js?v=458be0e7';
-import { RunnerGame } from './runner.js?v=458be0e7';
-import { AlarmTab } from './alarm.js?v=458be0e7';
-import { chosenPokemon, openPicker, pokemonList, pokemonPic } from './who.js?v=458be0e7';
+import { PokeballBLE } from './pokeball-ble.js?v=20193ffe';
+import { VoiceRecorder, playPcm } from './recorder.js?v=20193ffe';
+import { t, tErr, gameName, gameDesc, getLang, setLang, applyStatic } from './i18n.js?v=20193ffe';
+import { Pokedex } from './pokedex.js?v=20193ffe';
+import { allSpecies } from './pokedex-brain.js?v=20193ffe';
+import { matchGame } from './voice-games.js?v=20193ffe';
+import { setVoiceFx, VOICE_FX_DEFAULTS, VOICE_PRESETS, presetOf } from './pokedex-speech.js?v=20193ffe';
+import { FlightGame } from './flight.js?v=20193ffe';
+import { RunnerGame } from './runner.js?v=20193ffe';
+import { AlarmTab } from './alarm.js?v=20193ffe';
+import { chosenPokemon, openPicker, pokemonList, pokemonPic } from './who.js?v=20193ffe';
+import { openGameHelp } from './game-help.js?v=20193ffe';
 
 const $ = (s) => document.querySelector(s);
 const ble = new PokeballBLE();
@@ -265,13 +266,29 @@ function handleMessage(m) {
 }
 
 function renderNowPlaying() {
+  const np = $('#now-playing');
   const m = state.lastGameMsg;
   const g = state.games.find((x) => x && x.id === state.current);
-  if (!g || !m) { $('#now-playing').textContent = t('play.nothing'); return; }
-  let txt = m.msg === 'track' ? '♪ ' + songTitle(m.name) : m.msg === 'call' ? whoName(m.name) + '!' : statusText(m.msg);
-  if (typeof m.score === 'number') txt += ' ' + t(m.msg === 'catch' ? 'play.catches'
-    : g.id === 'freeze_dance' ? (m.score === 1 ? 'play.fail' : 'play.fails') : 'play.score', { n: m.score });
-  $('#now-playing').textContent = `${gameName(g)}${txt ? ' — ' + txt : ''}`;
+  $('#btn-stop').disabled = !g;
+  if (!g) {
+    np.classList.remove('playing');
+    np.style.removeProperty('--game-color');
+    np.textContent = t('play.nothing');
+    return;
+  }
+  np.classList.add('playing');
+  np.style.setProperty('--game-color', g.color || 'var(--red)');
+  let txt = !m ? '' : m.msg === 'track' ? '♪ ' + songTitle(m.name) : m.msg === 'call' ? whoName(m.name) + '!' : statusText(m.msg);
+  if (m && typeof m.score === 'number') {
+    const sk = m.msg === 'catch' ? 'play.catches'
+      : g.id === 'ball_says' ? 'play.streak'
+      : g.id === 'freeze_dance' ? (m.score === 1 ? 'play.fail' : 'play.fails')
+      : g.id === 'hide_seek' ? 'play.secs'
+      : g.id === 'jump_challenge' ? 'play.jumps'
+      : 'play.score';
+    txt += ' ' + t(sk, { n: m.score });
+  }
+  np.textContent = `${gameName(g)}${txt ? ' — ' + txt : ''}`;
 }
 
 function renderInfo() {
@@ -399,6 +416,47 @@ $('#games').addEventListener('focusout', () => {
   setTimeout(() => { if (gamesRenderPending) renderGames(); }, 0);
 });
 
+const GAME_ICONS = {
+  hot_potato: '💥', pass_to: '🎯', catch: '⭐', freeze_dance: '💃', shake_it: '⚡',
+  music: '🎵', pokedex: '📖', flight: '✈️', runner: '🏃', who_comes_out: '✨',
+  hide_seek: '🙈', echo: '🦜', sleepy_ball: '😴', jump_challenge: '🦘', ball_says: '🎲',
+};
+const openGameOpts = new Set();
+
+function optSummary(id, opts) {
+  if (id === 'hot_potato') {
+    const a = opts.querySelector('.o-min')?.value || '10';
+    const b = opts.querySelector('.o-max')?.value || '25';
+    return `${a}–${b} s`;
+  }
+  if (id === 'pass_to' || id === 'sleepy_ball' || id === 'ball_says') {
+    const sel = opts.querySelector('.o-level');
+    return sel?.selectedOptions[0]?.textContent || t('game.opts');
+  }
+  if (id === 'echo') {
+    const sel = opts.querySelector('.o-voice');
+    return sel?.selectedOptions[0]?.textContent || t('game.opts');
+  }
+  if (id === 'hide_seek') {
+    const a = opts.querySelector('.o-hide')?.value || '20';
+    const b = opts.querySelector('.o-every')?.value || '6';
+    return `${a} s · ${b} s`;
+  }
+  if (id === 'jump_challenge') {
+    const a = opts.querySelector('.o-time')?.value || '30';
+    return `${a} s`;
+  }
+  if (id === 'freeze_dance') {
+    const parts = [];
+    const song = opts.querySelector('.o-song')?.selectedOptions[0]?.textContent;
+    if (song) parts.push(song);
+    const react = opts.querySelector('.o-react')?.value;
+    if (react !== undefined && react !== '') parts.push(`${react} s`);
+    return parts.join(' · ') || t('game.opts');
+  }
+  return t('game.opts');
+}
+
 function renderGames() {
   const box = $('#games');
   const ae = document.activeElement;
@@ -409,34 +467,40 @@ function renderGames() {
   }
   gamesRenderPending = false;
   box.innerHTML = '';
-  for (const g of state.games) {
-    if (!g) continue;
+  const hasOpts = (g) => ['hot_potato', 'pass_to', 'hide_seek', 'echo', 'sleepy_ball', 'jump_challenge', 'ball_says', WHO].includes(g.id)
+    || (g.id === 'freeze_dance' && hasEndless());
+  const ordered = state.games.filter(Boolean).sort((a, b) => Number(hasOpts(b)) - Number(hasOpts(a)));
+  for (const g of ordered) {
     const locked = !!state.lock && (state.lock.all || state.lock.games.includes(g.id));
     const disabled = (g.imu && state.info && !state.info.imu) || locked || alarm.onBreak;
     const el = document.createElement('div');
     el.className = 'game' + (state.current === g.id ? ' active' : '');
+    el.dataset.game = g.id;
     el.style.setProperty('--game-color', g.color);
-    el.innerHTML = `<h3></h3><p></p>`;
+    el.innerHTML = `<div class="game-head">
+      <span class="game-ico" aria-hidden="true">${GAME_ICONS[g.id] || '🎮'}</span>
+      <div class="game-title"><h3></h3></div>
+      <button type="button" class="game-help-btn">?</button>
+    </div>`;
     el.querySelector('h3').textContent = gameName(g);
-    el.querySelector('p').textContent = gameDesc(g);
     if (state.current === g.id) {
       const now = document.createElement('div');
       now.className = 'now';
       now.textContent = t('game.nowPlaying');
-      el.querySelector('h3').after(now);
+      el.querySelector('.game-title').appendChild(now);
     }
+    let optsEl = null;
     if (g.id === 'hot_potato') {
-      const o = document.createElement('div');
-      o.className = 'opts';
-      o.innerHTML = `<label>min <input type="number" class="o-min" value="10" min="3" max="120">s</label>
-                     <label>max <input type="number" class="o-max" value="25" min="3" max="180">s</label>`;
-      el.appendChild(o);
+      optsEl = document.createElement('div');
+      optsEl.className = 'opts';
+      optsEl.innerHTML = `<label>min <input type="number" class="o-min" value="10" min="3" max="120">s</label>
+                          <label>max <input type="number" class="o-max" value="25" min="3" max="180">s</label>`;
     }
     if (g.id === 'freeze_dance' && hasEndless()) {   // same firmware version
-      const o = document.createElement('div');
-      o.className = 'opts';
-      o.innerHTML = `<label>${t('freeze.react')} <input type="number" class="o-react" value="1" min="0" max="10" step="0.5">s</label>`;
-      o.querySelector('label').title = t('freeze.reactTitle');
+      optsEl = document.createElement('div');
+      optsEl.className = 'opts';
+      optsEl.innerHTML = `<label>${t('freeze.react')} <input type="number" class="o-react" value="1" min="0" max="10" step="0.5">s</label>`;
+      optsEl.querySelector('label').title = t('freeze.reactTitle');
       const songs = state.tracks.filter((x) => x?.dance);
       if (hasShakeScores()) {     // same firmware version
         const label = document.createElement('label');
@@ -447,62 +511,109 @@ function renderGames() {
         add('tune', t('freeze.tune'));
         for (const s of songs) add(s.name, songTitle(s.name));
         label.append(t('freeze.music') + ' ', sel);
-        o.prepend(label);
+        optsEl.prepend(label);
       }
       if (hasFails()) {
         const label = document.createElement('label');
         label.title = t('freeze.failsTitle');
         label.innerHTML = `${t('freeze.fails')} <input type="number" class="o-fails" value="3" min="0" max="99">`;
-        o.append(label);
+        optsEl.append(label);
       }
-      el.appendChild(o);
     }
     if (g.id === 'pass_to') {
-      const o = document.createElement('div');
-      o.className = 'opts';
-      o.innerHTML = `<label><select class="o-level">
-                       <option value="1">${t('pass.easy')}</option>
-                       <option value="2" selected>${t('pass.normal')}</option>
-                       <option value="3">${t('pass.hard')}</option>
-                       ${hasEndless() ? `<option value="4">${t('pass.endless')}</option>` : ''}
-                     </select></label>
-                     <label>max <input type="number" class="o-max" min="2" max="120">s</label>
-                     <label>min <input type="number" class="o-min" min="2" max="120">s</label>`;
-      const lvl = o.querySelector('.o-level');
+      optsEl = document.createElement('div');
+      optsEl.className = 'opts';
+      optsEl.innerHTML = `<label><select class="o-level">
+                            <option value="1">${t('pass.easy')}</option>
+                            <option value="2" selected>${t('pass.normal')}</option>
+                            <option value="3">${t('pass.hard')}</option>
+                            ${hasEndless() ? `<option value="4">${t('pass.endless')}</option>` : ''}
+                          </select></label>
+                          <label>max <input type="number" class="o-max" min="2" max="120">s</label>
+                          <label>min <input type="number" class="o-min" min="2" max="120">s</label>`;
+      const lvl = optsEl.querySelector('.o-level');
       const fill = () => {
         const [max, min] = PASS_TO_TIMES[lvl.value] || [];
         if (!max) return;   // endless: fixed times
-        o.querySelector('.o-max').value = max;
-        o.querySelector('.o-min').value = min;
+        optsEl.querySelector('.o-max').value = max;
+        optsEl.querySelector('.o-min').value = min;
       };
-      lvl.addEventListener('change', () => { fill(); showTimes(o); });
+      lvl.addEventListener('change', () => { fill(); showTimes(optsEl); });
       fill();
-      o.title = t('pass.timesTitle');
-      el.appendChild(o);
+      optsEl.title = t('pass.timesTitle');
     }
-    if (g.id === WHO) {
-      const pick = document.createElement('button');
-      pick.className = 'who-open';
-      pick.textContent = t('who.choose', { n: chosenPokemon().size });
-      pick.disabled = disabled;
-      pick.addEventListener('click', () => safe(pickWho));
-      el.appendChild(pick);
+    if (g.id === 'hide_seek') {
+      optsEl = document.createElement('div');
+      optsEl.className = 'opts';
+      optsEl.innerHTML = `<label>${t('hide.time')} <input type="number" class="o-hide" value="20" min="5" max="60">s</label>
+                          <label>${t('hide.every')} <input type="number" class="o-every" value="6" min="3" max="20">s</label>`;
     }
-    // The cards are redrawn on every ball message: keep what the user picked
-    const opts = el.querySelector('.opts');
-    if (opts) {
+    if (g.id === 'echo') {
+      optsEl = document.createElement('div');
+      optsEl.className = 'opts';
+      optsEl.innerHTML = `<label>${t('echo.voice')} <select class="o-voice">
+                            <option value="random">${t('echo.random')}</option>
+                            <option value="squeaky">${t('echo.squeaky')}</option>
+                            <option value="monster">${t('echo.monster')}</option>
+                            <option value="robot">${t('echo.robot')}</option>
+                          </select></label>`;
+    }
+    if (g.id === 'sleepy_ball' || g.id === 'ball_says') {
+      optsEl = document.createElement('div');
+      optsEl.className = 'opts';
+      optsEl.innerHTML = `<label>${t(g.id === 'sleepy_ball' ? 'sleepy.level' : 'says.level')} <select class="o-level">
+                            <option value="1">${t('fl.easy')}</option>
+                            <option value="2" selected>${t('fl.normal')}</option>
+                            <option value="3">${t('fl.hard')}</option>
+                            ${g.id === 'ball_says' && hasSaysScores() ? `<option value="4">${t('pass.endless')}</option>` : ''}
+                          </select></label>`;
+    }
+    if (g.id === 'jump_challenge') {
+      optsEl = document.createElement('div');
+      optsEl.className = 'opts';
+      optsEl.innerHTML = `<label>${t('jump.time')} <select class="o-time">
+                            <option value="10">10 s</option>
+                            <option value="30" selected>30 s</option>
+                            <option value="60">60 s</option>
+                          </select></label>`;
+    }
+    if (optsEl) {
       const saved = gameOpts[g.id] || {};
-      for (const f of opts.querySelectorAll('input, select')) {
+      for (const f of optsEl.querySelectorAll('input, select')) {
         if (saved[f.className] !== undefined) f.value = saved[f.className];
         if (f.tagName === 'SELECT' && f.selectedIndex < 0) f.selectedIndex = 0;   // that song is gone
       }
-      if (g.id === 'pass_to') showTimes(opts);
+      if (g.id === 'pass_to') showTimes(optsEl);
+      const det = document.createElement('details');
+      det.className = 'game-opts';
+      det.open = openGameOpts.has(g.id);
+      const sum = document.createElement('summary');
+      const sumText = document.createElement('span');
+      sumText.className = 'game-opts-val';
+      const updateSum = () => { sumText.textContent = optSummary(g.id, optsEl); };
+      updateSum();
+      sum.append('⚙ ', sumText);
+      det.append(sum, optsEl);
+      det.addEventListener('toggle', () => {
+        if (det.open) openGameOpts.add(g.id); else openGameOpts.delete(g.id);
+      });
       const saveOpts = () => {
         gameOpts[g.id] = Object.fromEntries(
-          [...opts.querySelectorAll('input, select')].map((f) => [f.className, f.value]));
+          [...optsEl.querySelectorAll('input, select')].map((f) => [f.className, f.value]));
+        updateSum();
       };
-      opts.addEventListener('input', saveOpts);
-      opts.addEventListener('change', saveOpts);
+      optsEl.addEventListener('input', saveOpts);
+      optsEl.addEventListener('change', saveOpts);
+      el.appendChild(det);
+    }
+    if (g.id === WHO) {
+      const pick = document.createElement('button');
+      pick.type = 'button';
+      pick.className = 'who-open';
+      pick.textContent = '✎ ' + t('who.choose', { n: chosenPokemon().size });
+      pick.disabled = disabled;
+      pick.addEventListener('click', () => safe(pickWho));
+      el.appendChild(pick);
     }
     if (locked) {
       const n = document.createElement('div');
@@ -520,11 +631,7 @@ function renderGames() {
       n.textContent = t('game.needsImu');
       el.appendChild(n);
     }
-    const b = document.createElement('button');
-    b.className = 'primary';
-    b.textContent = t(state.current === g.id ? 'game.restart' : 'game.play');
-    b.disabled = disabled;
-    b.addEventListener('click', () => safe(async () => {
+    const startThis = () => safe(async () => {
       if (g.id === WHO) { await (chosenPokemon().size ? startWho() : pickWho()); return; }
       const options = {};
       if (g.id === 'hot_potato') {
@@ -555,9 +662,34 @@ function renderGames() {
           options.max = Math.max(min, max);
         }
       }
+      if (g.id === 'hide_seek') {
+        const h = parseInt(el.querySelector('.o-hide')?.value, 10);
+        const ev = parseInt(el.querySelector('.o-every')?.value, 10);
+        options.hide = Number.isFinite(h) ? h : 20;
+        options.every = Number.isFinite(ev) ? ev : 6;
+      }
+      if (g.id === 'echo') {
+        options.voice = el.querySelector('.o-voice')?.value || 'random';
+      }
+      if (g.id === 'sleepy_ball' || g.id === 'ball_says') {
+        options.level = parseInt(el.querySelector('.o-level')?.value, 10) || 2;
+      }
+      if (g.id === 'jump_challenge') {
+        const tm = parseInt(el.querySelector('.o-time')?.value, 10);
+        options.time = JUMP_TIMES.includes(tm) ? tm : 30;
+      }
       await ble.command({ cmd: 'start_game', game: g.id, options });
       if (g.id === 'pokedex') autoPrepare();   // speech recognition + voice
-    }));
+    });
+    const helpBtn = el.querySelector('.game-help-btn');
+    helpBtn.title = t('game.help');
+    helpBtn.setAttribute('aria-label', `${t('game.help')}: ${gameName(g)}`);
+    helpBtn.addEventListener('click', () => openGameHelp(g, gameName(g), gameDesc(g), disabled ? null : startThis));
+    const b = document.createElement('button');
+    b.className = 'primary game-play-btn';
+    b.textContent = (state.current === g.id ? '↻ ' : '▶ ') + t(state.current === g.id ? 'game.restart' : 'game.play');
+    b.disabled = disabled;
+    b.addEventListener('click', startThis);
     el.appendChild(b);
     box.appendChild(el);
   }
@@ -568,7 +700,6 @@ $('#btn-stop').addEventListener('click', () => safe(() => {
   if (state.current === WHO) who.run?.abort.abort();
   return ble.command({ cmd: 'stop_game' });
 }));
-$('#btn-press').addEventListener('click', () => safe(() => ble.command({ cmd: 'button' })));
 
 // ------------------------------------------------------------ timer and alarm
 
@@ -839,10 +970,14 @@ $('#btn-who-stop').addEventListener('click', () => who.run?.abort.abort());
 // ------------------------------------------------------------ leaderboard
 
 const tabLabel = (n) => (n === 0 ? t('scores.noNames') : n === 1 ? t('scores.onePlayer') : t('scores.players', { n }));
-const scoreGameName = (id) => gameName(state.games.find((g) => g?.id === id) || { id, name: { shake_it: 'Shake It!', flight: 'Sky Pilot', runner: 'Trainer Run' }[id] || 'Pass To...' });
+const scoreGameName = (id) => gameName(state.games.find((g) => g?.id === id) || { id, name: { shake_it: 'Shake It!', jump_challenge: 'Jump Challenge', ball_says: 'Ball Says', flight: 'Sky Pilot', runner: 'Trainer Run' }[id] || 'Pass To...' });
 const hasFlightScores = () => !!state.info && cmpVersion(state.info.fw, '0.7.16') >= 0;
 const hasAlarm = () => !!state.info && cmpVersion(state.info.fw, '0.7.42') >= 0;
 const hasRunner = () => !!state.info && cmpVersion(state.info.fw, '0.7.28') >= 0;
+const hasJumpScores = () => !!state.info && cmpVersion(state.info.fw, '0.7.53') >= 0;
+const hasSaysScores = () => !!state.info && cmpVersion(state.info.fw, '0.7.54') >= 0;
+const JUMP_TIMES = [10, 30, 60];
+const jumpSecs = () => (JUMP_TIMES.includes(state.jumpTab) ? state.jumpTab : 30);
 // Games that run on the website: a top 10 per level
 const isWebGame = (g) => g === 'flight' || g === 'runner';
 const webLevel = () => (['easy', 'normal', 'hard'].includes(state.flightTab) ? state.flightTab : 'easy');
@@ -902,20 +1037,26 @@ function renderScores() {
   renderView();
   if (state.info) {
     $('#score-games').hidden = !hasShakeScores();
-    if (!hasShakeScores()) state.scoreGame = 'pass_to';
+    if (!hasShakeScores() || (state.scoreGame === 'jump_challenge' && !hasJumpScores()) || (state.scoreGame === 'ball_says' && !hasSaysScores())) state.scoreGame = 'pass_to';
   }
   const game = state.scoreGame;
-  scoreButtons('#score-games', ['pass_to', 'shake_it', ...(hasFlightScores() ? ['flight'] : []), ...(hasRunner() ? ['runner'] : [])], game, scoreGameName, (g) => { state.scoreGame = g; });
-  $('#scores-hint').textContent = t({ shake_it: 'scores.hintShake', flight: 'scores.hintFlight', runner: 'scores.hintRunner' }[game] || 'scores.hint');
+  scoreButtons('#score-games', ['pass_to', 'shake_it', ...(hasJumpScores() ? ['jump_challenge'] : []), ...(hasSaysScores() ? ['ball_says'] : []), ...(hasFlightScores() ? ['flight'] : []), ...(hasRunner() ? ['runner'] : [])], game, scoreGameName, (g) => { state.scoreGame = g; });
+  $('#scores-hint').textContent = t({ shake_it: 'scores.hintShake', jump_challenge: 'scores.hintJump', ball_says: 'scores.hintSays', flight: 'scores.hintFlight', runner: 'scores.hintRunner' }[game] || 'scores.hint');
 
   let rows = state.scores.filter((s) => s && (s.game || 'pass_to') === game);
   const isNew = (s) => {
     const r = state.lastResult;
     return !!r && (r.game || 'pass_to') === game && r.rank === s.rank
-      && (game === 'shake_it' || (isWebGame(game) ? r.level === s.level : r.players === s.players));
+      && (game === 'shake_it' || game === 'ball_says' || (game === 'jump_challenge' ? r.secs === s.secs
+        : isWebGame(game) ? r.level === s.level : r.players === s.players));
   };
-  // Pass To...: a list per number of players. Sky Pilot: per level
-  $('#score-tabs').hidden = game === 'shake_it';
+  // Pass To...: per number of players. Jump Challenge: per preset. Sky Pilot / Trainer Run: per level
+  $('#score-tabs').hidden = game === 'shake_it' || game === 'ball_says';
+  if (game === 'jump_challenge') {
+    const tab = jumpSecs();
+    scoreButtons('#score-tabs', JUMP_TIMES, tab, (s) => `${s} s`, (s) => { state.jumpTab = s; });
+    rows = rows.filter((s) => s.secs === tab);
+  }
   if (isWebGame(game)) {
     const levels = ['easy', 'normal', 'hard'];
     const tab = webLevel();
@@ -944,11 +1085,11 @@ function renderScores() {
     };
     cell('s-rank', ['🥇', '🥈', '🥉'][s.rank] || `${s.rank + 1}`);
     cell('s-score', fmtScore(game, s.score));
-    cell('s-names', isWebGame(game) ? `${s.names || '?'} · ${t(game === 'runner' ? 'tr.caughtN' : 'fl.wave', { n: s.wave })}` : s.names || (game === 'shake_it' ? t('scores.noNames') : ''));
+    cell('s-names', isWebGame(game) ? `${s.names || '?'} · ${t(game === 'runner' ? 'tr.caughtN' : 'fl.wave', { n: s.wave })}` : s.names || (game === 'shake_it' || game === 'jump_challenge' || game === 'ball_says' ? t('scores.noNames') : ''));
     cell('s-date', s.time ? new Date(s.time * 1000).toLocaleDateString(getLang(), { day: 'numeric', month: 'short', year: 'numeric' }) : '');
     return li;
   }));
-  $('#scores-empty').textContent = rows.length ? '' : t({ shake_it: 'scores.emptyShake', flight: 'scores.emptyFlight', runner: 'scores.emptyRunner' }[game] || 'scores.empty');
+  $('#scores-empty').textContent = rows.length ? '' : t({ shake_it: 'scores.emptyShake', jump_challenge: 'scores.emptyJump', ball_says: 'scores.emptySays', flight: 'scores.emptyFlight', runner: 'scores.emptyRunner' }[game] || 'scores.empty');
   $('#btn-scores-clear').hidden = !rows.length;
 }
 
@@ -961,10 +1102,17 @@ function showResult(m) {
     return;
   }
   if (state.scoreGame === 'pass_to') state.scoreTab = m.players;
+  if (state.scoreGame === 'jump_challenge') state.jumpTab = m.secs;
   renderScores();
   if (state.scoreGame === 'shake_it') {
     const text = (m.names ? m.names + ': ' : '') + fmtScore('shake_it', m.score);
     toast(m.rank === 0 ? t('scores.recordShake', { text }) : m.rank > 0 ? t('scores.rankedShake', { text, rank: m.rank + 1 }) : text, 5000);
+  } else if (state.scoreGame === 'jump_challenge') {
+    const text = (m.names ? m.names + ': ' : '') + t(m.score === 1 ? 'scores.oneJump' : 'scores.jumps', { n: m.score });
+    toast(m.rank === 0 ? t('scores.recordJump', { text }) : m.rank > 0 ? t('scores.rankedJump', { text, rank: m.rank + 1 }) : text, 5000);
+  } else if (state.scoreGame === 'ball_says') {
+    const text = (m.names ? m.names + ': ' : '') + t('scores.streak', { n: m.score });
+    toast(m.rank === 0 ? t('scores.recordSays', { text }) : m.rank > 0 ? t('scores.rankedSays', { text, rank: m.rank + 1 }) : text, 5000);
   } else {
     toast(m.rank === 0 ? t('scores.record', { n: m.score })
       : m.rank > 0 ? t('scores.ranked', { n: m.score, rank: m.rank + 1 })
@@ -979,6 +1127,19 @@ $('#btn-scores-clear').addEventListener('click', () => safe(async () => {
     if (!confirm(t('scores.clearConfirm', { list: `${scoreGameName(game)}: ${t('fl.' + level)}` }))) return;
     state.lastResult = null;
     await ble.command({ cmd: 'clear_scores', game, level });
+    return;
+  }
+  if (game === 'jump_challenge') {
+    const secs = jumpSecs();
+    if (!confirm(t('scores.clearConfirm', { list: `${scoreGameName(game)}: ${secs} s` }))) return;
+    state.lastResult = null;
+    await ble.command({ cmd: 'clear_scores', game, secs });
+    return;
+  }
+  if (game === 'ball_says') {
+    if (!confirm(t('scores.clearConfirm', { list: scoreGameName(game) }))) return;
+    state.lastResult = null;
+    await ble.command({ cmd: 'clear_scores', game });
     return;
   }
   const shake = game === 'shake_it';

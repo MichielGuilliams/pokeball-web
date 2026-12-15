@@ -7,7 +7,7 @@
   <meta name="theme-color" content="#e3350d">
   <link rel="icon" href="icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="icon-180.png">
-  <link rel="stylesheet" href="css/style.css?v=458be0e7">
+  <link rel="stylesheet" href="css/style.css?v=20193ffe">
   <!-- The Piper voice library imports "onnxruntime-web" by name; this tells the browser where it is -->
   <script type="importmap">
     { "imports": { "onnxruntime-web": "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.18.0/dist/esm/ort.min.js" } }
@@ -64,12 +64,11 @@
   <main>
     <section id="sec-play" class="card needs-conn" data-view="games">
       <h2 data-i18n="play.title">Play</h2>
-      <div id="now-playing" class="now-playing" data-i18n="play.nothing">Nothing playing</div>
-      <p class="hint" data-i18n="play.voiceHint"></p>
-      <div class="row">
-        <button id="btn-press" class="big" data-i18n="play.press">Press the ball button</button>
-        <button id="btn-stop" class="danger" data-i18n="play.stop">Stop game</button>
+      <div class="now-bar">
+        <div id="now-playing" class="now-playing" data-i18n="play.nothing">Nothing playing</div>
+        <button id="btn-stop" class="danger" data-i18n="play.stop" disabled>Stop game</button>
       </div>
+      <p class="hint" data-i18n="play.voiceHint"></p>
       <div id="games" class="games"></div>
     </section>
 
@@ -320,6 +319,6 @@
     </li>
   </template>
 
-  <script type="module" src="js/app.js?v=458be0e7"></script>
+  <script type="module" src="js/app.js?v=20193ffe"></script>
 </body>
 </html>

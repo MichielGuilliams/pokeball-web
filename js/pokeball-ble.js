@@ -1,6 +1,6 @@
 // Web Bluetooth client for the Pokeball firmware. Protocol: docs/PROTOCOL.md
 
-import { getLang } from './i18n.js?v=458be0e7';
+import { getLang } from './i18n.js?v=20193ffe';
 
 const uuid = (n) => `c0deba11-${n}-4f6b-9b5e-706f6b656261`;
 export const SVC_UUID = uuid('0001');

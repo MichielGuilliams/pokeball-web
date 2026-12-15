@@ -17,6 +17,11 @@ const ALIASES = {
     flight: ['luchtpiloot', 'piloot', 'lucht piloot', 'vliegtuig', 'vliegen', 'vliegspel'],
     runner: ['trainersprint', 'trainer sprint', 'sprint', 'rennen', 'springen', 'hardlopen', 'trainer run'],
     who_comes_out: ['wie komt eruit', 'wie komt er uit', 'wie komt uit', 'komt eruit'],
+    hide_seek: ['verstoppertje', 'verstoppen', 'verstop', 'zoekspel', 'zoeken'],
+    echo: ['papegaai', 'echo', 'napraten', 'gekke stem', 'stemmetjes'],
+    sleepy_ball: ['slaapbal', 'slapen', 'voorzichtig', 'niet wakker maken', 'snurken'],
+    jump_challenge: ['springen maar', 'springen', 'spring', 'springkampioen', 'huppelen'],
+    ball_says: ['doe na', 'doe de bal na', 'opdrachten', 'bewegen'],
     pokedex: ['pokedex', 'poke dex', 'pokedeks', 'pokedecks', 'pokemon'],
   },
   en: {
@@ -29,6 +34,11 @@ const ALIASES = {
     flight: ['sky pilot', 'pilot', 'sky pirate', 'airplane', 'plane', 'flying'],
     runner: ['trainer run', 'trainer', 'runner', 'run', 'running', 'train run', 'jumping'],
     who_comes_out: ['who comes out', 'who come out', 'who comes', 'comes out', 'who is coming out'],
+    hide_seek: ['hide and seek', 'hide seek', 'hide', 'seek', 'find the ball'],
+    echo: ['silly echo', 'echo', 'parrot', 'repeat', 'funny voice', 'copy me'],
+    sleepy_ball: ['sleepy ball', 'sleepy', 'dont wake', 'sleeping ball', 'gentle'],
+    jump_challenge: ['jump challenge', 'jumping', 'jump', 'jump counter'],
+    ball_says: ['ball says', 'simon says', 'do the move', 'follow'],
     pokedex: ['pokedex', 'poke dex', 'pokedecks', 'pokey dex', 'poker decks', 'pokey decks', 'poke decks', 'pokemon'],
   },
 };

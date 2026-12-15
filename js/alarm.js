@@ -2,7 +2,7 @@
 // the ball can take after it. The ball does the work (also asleep or without
 // this website); it sends {"t":"alarm","in":s,"break":min,"ring":bool,"left":s}
 // when something changes, and the page counts down by itself in between.
-import { t } from './i18n.js?v=458be0e7';
+import { t } from './i18n.js?v=20193ffe';
 
 const QUICK = [5, 10, 15, 20, 30, 45, 60, 90];
 const BREAKS = [0, 5, 10, 15, 30, 60, 120, 180, 240, 480, 720];
@@ -168,7 +168,7 @@ export class AlarmTab {
 
     if (s.ring) {
       this.shown = 'ring';
-      this.box.replaceChildren(el('div', { className: 'al-now ring' }, el('div', { className: 'al-bell', textContent: '⏰' }),
+      this.box.replaceChildren(el('div', { className: 'al-now al-card ring' }, el('div', { className: 'al-bell', textContent: '⏰' }),
         el('strong', { textContent: t('al.ringing') }), button('al.off', { cmd: 'alarm_off' }, 'primary big')));
       return;
     }
@@ -178,7 +178,7 @@ export class AlarmTab {
       this.clock = clockFace();
       const end = button('al.endBreak', { cmd: 'end_break' });
       end.disabled = locked;
-      this.box.replaceChildren(el('div', { className: 'al-now' }, el('strong', { textContent: t('al.onBreak') }), this.clock.el, this.big,
+      this.box.replaceChildren(el('div', { className: 'al-now al-card rest' }, el('strong', { textContent: t('al.onBreak') }), this.clock.el, this.big,
         el('p', { className: 'hint', textContent: t('al.onBreakHint') }), end), ...pin);
       this.tick();
       return;
@@ -190,7 +190,7 @@ export class AlarmTab {
       const cancel = button('al.cancel', { cmd: 'cancel_alarm' }, 'danger');
       cancel.disabled = locked;
       const at = new Date(Date.now() + s.at - performance.now());
-      this.box.replaceChildren(el('div', { className: 'al-now' }, el('strong', { textContent: t('al.goesOff', { time: timeText(new Date(at.getTime() + 2000)) }) }), this.clock.el, this.big,
+      this.box.replaceChildren(el('div', { className: 'al-now al-card active' }, el('strong', { textContent: t('al.goesOff', { time: timeText(new Date(at.getTime() + 2000)) }) }), this.clock.el, this.big,
         el('p', { className: 'hint', textContent: s.brk ? t('al.thenBreak', { brk: minText(s.brk) }) : t('al.noBreak') }), cancel), ...pin);
       this.tick();
       return;
@@ -205,7 +205,7 @@ export class AlarmTab {
       return b;
     };
     this.when = el('p', { className: 'al-plan' });
-    const start = el('button', { type: 'button', className: 'primary big', textContent: t('al.start') });
+    const start = el('button', { type: 'button', className: 'primary big al-start', textContent: '▶ ' + t('al.start') });
     const update = () => { this.save(); this.when.textContent = this.whenText(); start.disabled = !this.seconds(); this.drawClock(); };
     this.clock = clockFace();
 
@@ -218,9 +218,24 @@ export class AlarmTab {
         return b;
       });
       const mark = () => quick.forEach((b, i) => b.classList.toggle('active', QUICK[i] === c.min));
+      const bump = (dir) => {
+        const cur = Number.isFinite(c.min) && c.min > 0 ? c.min : 0;
+        const step = (dir < 0 ? cur <= 10 : cur < 10) ? 1 : 5;
+        c.min = Math.max(1, Math.min(1440, cur + dir * step));
+        own.value = c.min;
+        mark();
+        update();
+      };
+      const minus = el('button', { type: 'button', className: 'al-step', textContent: '−' });
+      const plus = el('button', { type: 'button', className: 'al-step', textContent: '+' });
+      minus.addEventListener('click', () => bump(-1));
+      plus.addEventListener('click', () => bump(1));
       own.addEventListener('input', () => { c.min = Number(own.value); mark(); update(); });
       mark();
-      pick = el('div', {}, el('div', { className: 'score-tabs' }, ...quick), el('label', { className: 'al-field' }, t('al.minutes') + ' ', own));
+      const stepper = el('div', { className: 'al-stepper' }, minus, own, plus);
+      pick = el('div', { className: 'al-pick' },
+        el('div', { className: 'al-quick' }, ...quick),
+        el('div', { className: 'al-row-box' }, el('span', { className: 'al-label', textContent: t('al.minutes') }), stepper));
     } else {
       // Own lists instead of a time field: that one shows AM/PM on some computers
       const [hh, mm] = /^\d\d:\d\d$/.test(c.time) ? c.time.split(':') : ['19', '00'];
@@ -233,7 +248,9 @@ export class AlarmTab {
         return l;
       };
       const h = list(24, hh, t('al.hours')), m = list(60, mm, t('al.minutes'));
-      pick = el('div', { className: 'al-field al-time' }, t('al.time') + ' ', h, ':', m);
+      pick = el('div', { className: 'al-row-box al-time' },
+        el('span', { className: 'al-label', textContent: t('al.time') }),
+        el('div', { className: 'al-time-pick' }, h, el('span', { className: 'al-colon', textContent: ':' }), m));
     }
     const brk = el('select');
     for (const m of BREAKS) brk.add(new Option(m ? minText(m) : t('al.breakNone'), m));
@@ -241,10 +258,22 @@ export class AlarmTab {
     if (brk.selectedIndex < 0) { brk.selectedIndex = 0; c.brk = 0; }
     brk.addEventListener('change', () => { c.brk = Number(brk.value); update(); });
 
+    const brkBox = el('div', { className: 'al-break-box' },
+      el('div', { className: 'al-row-inner' }, el('label', { className: 'al-label', textContent: t('al.break') }), brk),
+      el('p', { className: 'hint', textContent: t('al.breakHint') }));
+
     start.addEventListener('click', () => this.command({ cmd: 'set_alarm', in: this.seconds(), break: c.brk }));
-    this.box.replaceChildren(el('div', { className: 'score-tabs', role: 'group' }, mode('timer', 'al.timer'), mode('alarm', 'al.alarm')), el('div', { className: 'al-now' }, this.clock.el), pick,
-      el('label', { className: 'al-field' }, t('al.break') + ' ', brk), el('p', { className: 'hint', textContent: t('al.breakHint') }),
-      this.when, ...(locked ? [el('p', { className: 'hint', textContent: t('al.pinLater') })] : []), start);
+
+    const preview = el('div', { className: 'al-preview' },
+      el('div', { className: 'al-mode', role: 'group' }, mode('timer', 'al.timer'), mode('alarm', 'al.alarm')),
+      this.clock.el,
+      this.when);
+    const controls = el('div', { className: 'al-controls' },
+      pick, brkBox,
+      ...(locked ? [el('p', { className: 'al-pin-note', textContent: t('al.pinLater') })] : []),
+      start);
+
+    this.box.replaceChildren(el('div', { className: 'al-setup' }, preview, controls));
     update();
   }
 
