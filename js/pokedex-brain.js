@@ -54,18 +54,21 @@ async function pokemonInfo(slug) {
   const species = await getJson(API + 'pokemon-species/' + slug);
   const variety = species.varieties.find((v) => v.is_default) || species.varieties[0];
   const pokemon = await getJson(variety.pokemon.url);
-  const chain = await getJson(species.evolution_chain.url);
+  const chainUrl = species.evolution_chain?.url || null;
+  const chain = chainUrl ? await getJson(chainUrl) : null;
 
   // Evolution: find this species in the chain, note parent and children
   let prev = null, next = [];
-  (function walk(node, parent) {
-    if (node.species.name === slug) {
-      prev = parent ? parent.species.name : null;
-      next = node.evolves_to.map((c) => ({ name: c.species.name, level: c.evolution_details?.[0]?.min_level ?? null }));
-      return true;
-    }
-    return node.evolves_to.some((c) => walk(c, node));
-  })(chain.chain, null);
+  if (chain?.chain) {
+    (function walk(node, parent) {
+      if (node.species.name === slug) {
+        prev = parent ? parent.species.name : null;
+        next = node.evolves_to.map((c) => ({ name: c.species.name, level: c.evolution_details?.[0]?.min_level ?? null }));
+        return true;
+      }
+      return node.evolves_to.some((c) => walk(c, node));
+    })(chain.chain, null);
+  }
 
   const flavor = species.flavor_text_entries.find((f) => f.language.name === 'en');
   const info = {
@@ -86,6 +89,8 @@ async function pokemonInfo(slug) {
     flavorEn: flavor ? flavor.flavor_text.replace(/[\f\n\r­]+/g, ' ').replace(/\s+/g, ' ').replace(/POK[ÉéE]MON/g, 'Pokémon').trim() : null,
   };
   memCache.delete(API + 'pokemon-species/' + slug);
+  memCache.delete(variety.pokemon.url);
+  if (chainUrl && memCache.size > 60) memCache.delete(chainUrl);
   return remember(key, info);
 }
 
@@ -200,7 +205,7 @@ const ALIASES = {
   snorlax: ['snorlex', 'snorlaks', 'snorleks'],
   mewtwo: ['mewtwee', 'mjoetwee', 'mewtoe', 'mutwo', 'mjoetoe', 'mieuwtwee'],
   mew: ['mjoe', 'mjoeh', 'mieuw', 'meeuw', 'mju', 'mieu'],
-  abra: ['abbra', 'abrah'],
+  abra: ['abra', 'abbra', 'abrah'],
   muk: ['mok', 'muck'],
   ekans: ['ekens', 'iekens', 'eekans'],
   natu: ['natoe', 'nato'],
@@ -286,7 +291,6 @@ const ALIASES = {
   growlithe: ['growlait', 'grauleis'],
   arcanine: ['arkanain', 'arcanain'],
   poliwag: ['poliwak', 'poliewag'],
-  abra: ['abra'],
   kadabra: ['kadabra'],
   alakazam: ['alakazem', 'alakazaam'],
   dugtrio: ['dugtrio', 'doegtrio'],

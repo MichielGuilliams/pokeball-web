@@ -2,6 +2,7 @@
   --red: #e3350d;
   --red-dark: #b0280a;
   --ink: #1d1d1f;
+  --logo-ink: #1d1d1f;
   --muted: #6b6b70;
   --bg: #f4f4f6;
   --card: #ffffff;
@@ -23,48 +24,58 @@ body {
 
 header {
   display: flex; align-items: center; gap: 14px;
-  padding: 14px 16px;
-  background: linear-gradient(var(--red) 0 50%, #fff 50% 100%);
-  border-bottom: 4px solid var(--ink);
+  padding: 12px 16px;
+  background: linear-gradient(var(--red) 0 50%, var(--card) 50% 100%);
+  border-bottom: 3px solid var(--logo-ink);
   position: sticky; top: 0; z-index: 2;
 }
 .logo {
   width: 52px; height: 52px; flex: none; border-radius: 50%;
-  border: 4px solid var(--ink);
-  background: linear-gradient(var(--red) 0 46%, var(--ink) 46% 54%, #fff 54%);
+  border: 4px solid var(--logo-ink);
+  background: linear-gradient(var(--red) 0 46%, var(--logo-ink) 46% 54%, #fff 54%);
   position: relative;
 }
 .logo::after {
   content: ""; position: absolute; inset: 50% auto auto 50%;
   width: 16px; height: 16px; transform: translate(-50%, -50%);
-  border-radius: 50%; background: #fff; border: 3px solid var(--ink);
+  border-radius: 50%; background: #fff; border: 3px solid var(--logo-ink);
 }
 .title { flex: 1; min-width: 0; }
 
-/* Top menu: Games / Players / Leaderboard */
+/* Top menu: Games / Players / Leaderboard / Timer */
 .view-tabs { max-width: 860px; margin: 0 auto; padding: 12px 16px 0; display: flex; gap: 8px; }
-@media (max-width: 420px) { .view-tabs { gap: 6px; } .view-tabs button { font-size: .88rem; } }
-.view-tabs button { flex: 1 1 auto; min-width: 0; padding: 10px 4px; border-radius: 999px; font-weight: 700;
+.view-tabs button { flex: 1 1 0; min-width: 0; display: flex; align-items: center; justify-content: center; gap: 6px;
+                    padding: 10px 8px; border-radius: 999px; font-weight: 700;
                     white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.view-tabs .tab-ico { flex: none; line-height: 1; }
 .view-tabs button[hidden] { display: none; }
 .view-tabs button.active { background: var(--red); color: #fff; border-color: var(--red); }
 main > section[hidden] { display: none; }
 
-/* Battery in the header: outline with a fill, bolt while charging */
-.battery { flex: none; display: flex; align-items: center; gap: 6px; font-weight: 700; font-size: .9rem;
-           color: #111; font-variant-numeric: tabular-nums; background: #fff; padding: 5px 10px 5px 8px;
-           border: 2px solid #111; border-radius: 999px; }
+/* Battery in the header: percentage inside the battery icon, fill bar behind it */
+.battery { flex: none; display: inline-flex; align-items: center; padding-right: 4px; }
 .battery[hidden] { display: none; }
-.bat-icon { position: relative; width: 30px; height: 16px; border: 2px solid #111; border-radius: 4px;
-            background: #fff; }
-.bat-icon::after { content: ""; position: absolute; right: -5px; top: 3px; width: 3px; height: 6px;
-                   background: #111; border-radius: 0 2px 2px 0; }
-.bat-fill { position: absolute; left: 1px; top: 1px; bottom: 1px; width: 0; border-radius: 2px; background: #2e9d48; }
-.battery.low .bat-fill { background: var(--red); }
-.battery.mid .bat-fill { background: #e8a200; }
-.bat-bolt { position: absolute; inset: 0; display: none; place-items: center; font-size: 11px; line-height: 1;
-            text-shadow: 0 0 2px #fff; }
-.battery.charging .bat-bolt { display: grid; }
+.bat-icon {
+  position: relative; display: inline-flex; align-items: center; justify-content: center;
+  min-width: 48px; height: 24px; padding: 0 6px;
+  border: 2px solid var(--logo-ink); border-radius: 6px; background: #fff;
+  color: var(--logo-ink); font-weight: 800; font-size: .78rem; line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+.bat-icon::after {
+  content: ""; position: absolute; right: -5px; top: 50%; transform: translateY(-50%);
+  width: 3px; height: 9px; background: var(--logo-ink); border-radius: 0 2px 2px 0;
+}
+.bat-track { position: absolute; inset: 1px; border-radius: 3px; overflow: hidden; }
+.bat-fill { display: block; height: 100%; width: 0; background: #6ee088; transition: width .25s ease; }
+.battery.low .bat-fill { background: #ff7a70; }
+.battery.mid .bat-fill { background: #ffd15c; }
+.bat-label {
+  position: relative; z-index: 1; display: inline-flex; align-items: center; gap: 1px;
+  text-shadow: 0 0 3px rgb(255 255 255 / .85);
+}
+.bat-bolt { display: none; font-size: .74rem; }
+.battery.charging .bat-bolt { display: inline; }
 .lang {
   width: 100%; font: inherit; font-weight: 600;
   padding: 10px; border-radius: 12px; border: 2px solid var(--line);
@@ -126,7 +137,7 @@ body:not(.connected) #btn-sleep { display: none; }   /* only useful while connec
 @media (prefers-reduced-motion: reduce) { .drawer, .group summary::after { transition: none; } }
 h1 { margin: 0; font-size: 1.3rem; color: #fff; text-shadow: 0 1px 2px #0006;
      white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-#status-line { margin: 0; font-size: .85rem; color: #111; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#status-line { margin: 0; font-size: .85rem; color: var(--ink); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 main { max-width: 860px; margin: 0 auto; padding: 16px; display: grid; gap: 16px;
        grid-template-columns: minmax(0, 1fr); }   /* never wider than the screen */
@@ -291,7 +302,7 @@ button.big { font-size: 1.1rem; padding: 14px 20px; flex: 1; }
 /* Settings for parents: only after the PIN (no PIN set: always) */
 body.no-parent .parents { display: none; }
 body.no-parent #btn-menu.has-update::after { display: none; }
-body.ball-locked main .card { opacity: .45; pointer-events: none; }
+body.ball-locked main .card:not(#sec-alarm) { opacity: .45; pointer-events: none; }
 body.ball-locked .lockable > div { opacity: .45; pointer-events: none; }
 .game .locked { font-size: .8rem; font-weight: 700; color: var(--red); }
 
@@ -308,7 +319,7 @@ body:not(.connected) .gate { display: grid; place-items: center; min-height: 100
 .gate-box { width: min(420px, 100%); text-align: center; display: grid; gap: 14px; justify-items: center; }
 .gate-logo { width: 110px; height: 110px; border-width: 7px; }
 .gate-logo::after { width: 32px; height: 32px; border-width: 6px; }
-.gate-box h1 { margin: 0; font-size: 2rem; }
+.gate-box h1 { margin: 0; font-size: 2rem; color: var(--ink); text-shadow: none; }
 .gate-text { margin: 0; font-size: 1.1rem; color: var(--muted); }
 .gate-btn { font-size: 1.3rem; padding: 14px 40px; border-radius: 999px; }
 .gate-status { margin: 0; min-height: 1.4em; color: var(--muted); }
@@ -318,21 +329,73 @@ body:not(.connected) .gate { display: grid; place-items: center; min-height: 100
 .toast {
   position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%);
   background: var(--ink); color: var(--bg); padding: 10px 18px; border-radius: 12px;
-  max-width: calc(100% - 32px); z-index: 11;   /* above the settings menu */ font-weight: 600;
+  max-width: calc(100% - 32px); z-index: 25;   /* above the settings menu and fullscreen games */ font-weight: 600;
 }
 footer { text-align: center; color: var(--muted); font-size: .85rem; padding: 8px 16px 32px; }
+
+@media (max-width: 600px) {
+  /* Two-row Pokéball header on phones: red top bar + clean status strip below */
+  header {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto auto auto;
+    grid-template-rows: auto auto;
+    align-items: center;
+    gap: 0;
+    padding: 0;
+    background: none;
+    border-bottom: 1px solid var(--line);
+  }
+  header::before {
+    content: ""; grid-column: 1 / -1; grid-row: 1; align-self: stretch;
+    background: var(--red); border-bottom: 2px solid var(--logo-ink);
+  }
+  header::after {
+    content: ""; grid-column: 1 / -1; grid-row: 2; align-self: stretch;
+    background: var(--card);
+  }
+  header > *, header .title > * { position: relative; z-index: 1; }
+  header .title { display: contents; }
+  header .logo {
+    grid-column: 1; grid-row: 1;
+    width: 32px; height: 32px; border-width: 3px;
+    margin: 8px 0 8px 12px;
+  }
+  header .logo::after { width: 10px; height: 10px; border-width: 2px; }
+  header h1 {
+    grid-column: 2; grid-row: 1;
+    font-size: 1.05rem; margin: 8px 0 8px 10px;
+  }
+  header .battery { grid-column: 3; grid-row: 1; justify-self: end; margin: 8px 0 8px 8px; }
+  header #btn-sleep { grid-column: 4; grid-row: 1; justify-self: end; margin: 8px 0 8px 8px; }
+  header #btn-menu { grid-column: 5; grid-row: 1; margin: 8px 12px 8px 6px; }
+  header .icon-btn {
+    padding: 6px 9px; font-size: 1.15rem;
+    background: rgb(0 0 0 / .22); border-color: rgb(255 255 255 / .22); color: #fff;
+  }
+  header #btn-menu.has-update::after { border-color: #fff; }
+  header #status-line {
+    grid-column: 1 / 4; grid-row: 2;
+    font-size: .8rem; color: var(--muted); font-weight: 600;
+    margin: 7px 8px 7px 12px;
+  }
+  header #btn-connect {
+    grid-column: 4 / 6; grid-row: 2; justify-self: end;
+    margin: 5px 12px 5px 0; padding: 5px 12px;
+    font-size: .8rem; border-radius: 999px;
+    background: var(--bg); color: var(--ink); border: 1px solid var(--line);
+  }
+  .view-tabs { padding: 10px 10px 0; gap: 6px; }
+  .view-tabs button {
+    flex-direction: column; gap: 2px; border-radius: 14px;
+    font-size: .74rem; line-height: 1.2; padding: 8px 2px;
+  }
+  .view-tabs .tab-ico { font-size: 1.1rem; }
+}
 
 @media (max-width: 480px) {
   .player .p-rec { flex: 1; }
   main { padding: 10px; gap: 10px; }
   .card { padding: 12px; }
-  header { padding: 10px 12px; gap: 8px; }
-  .battery .bat-pct { display: none; }
-  .logo { width: 36px; height: 36px; border-width: 3px; }
-  .logo::after { width: 12px; height: 12px; border-width: 2px; }
-  h1 { font-size: 1rem; }
-  #btn-connect { padding: 8px 10px; }
-  .icon-btn { padding: 7px 9px; }
   button, .file-btn { padding: 9px 12px; }
   button.big { padding: 12px 14px; font-size: 1rem; }
   .music-controls { gap: 6px; }
@@ -430,10 +493,6 @@ footer { text-align: center; color: var(--muted); font-size: .85rem; padding: 8p
 .al-bell { font-size: 4.5rem; line-height: 1; animation: al-ring .4s ease-in-out infinite alternate; }
 @keyframes al-ring { from { transform: rotate(-14deg); } to { transform: rotate(14deg); } }
 @media (prefers-reduced-motion: reduce) { .al-bell { animation: none; } }
-/* Four tabs on a phone: icon above the word */
-@media (max-width: 520px) {
-  .view-tabs button { flex: 1 1 0; white-space: normal; border-radius: 16px; font-size: .8rem; line-height: 1.3; padding: 8px 2px; overflow: visible; }
-}
 .game .paused { color: var(--muted); }
 
 /* Clock face on the timer tab */

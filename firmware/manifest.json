@@ -1,6 +1,6 @@
 {
-    "version":  "0.7.49",
+    "version":  "0.7.50",
     "file":  "pokeball.bin",
-    "notes":  "The ball says when its battery is almost empty, and checks the PIN itself.",
-    "date":  "2026-12-12"
+    "notes":  "Bug fixes for reconnect, audio, sleep, motion and uploads; faster voice effects; offline game cycling skips website-only games",
+    "date":  "2026-12-15"
 }

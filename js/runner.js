@@ -8,8 +8,8 @@
 // The ball sends {"t":"hop","j":jumps,"b":presses}: counters, so a lost
 // notification only delays an action. It also comes 4 times a second as a
 // sign of life.
-import { t, getLang } from './i18n.js?v=e51bd4ef';
-import { setupBigScreen } from './bigscreen.js?v=e51bd4ef';
+import { t, getLang } from './i18n.js?v=458be0e7';
+import { setupBigScreen } from './bigscreen.js?v=458be0e7';
 
 const W = 640, H = 360;               // game world; scaled to the screen
 const GROUND = 300;                    // y of the path
@@ -562,7 +562,6 @@ export class RunnerGame {
       }
     }
     this.catches = this.catches.filter((c) => c.left > -0.3);
-    this._moveBits(dt);
   }
 
   // How high above the path something is: hoppers hop, flyers fly
@@ -744,11 +743,10 @@ export class RunnerGame {
     this._sparkle(ME_X + 10, me.y - 20, 10, '#ff6b7a');
     if (THINGS[o.type]?.wild) o.done = true;     // the creature runs off
     if (me.hearts > 0) { this.fx('hit'); return; }
-    this.fx('over');
     const bests = this._bests();
     this.newBest = this.score > (this._best() || 0);
     if (!this.board && this.newBest) { bests[this.level] = this.score; store.set(KEY_BEST, JSON.stringify(bests)); }
-    if (this.newBest) this.fx('record');
+    this.fx(this.newBest ? 'record' : 'over');
     this.savedRank = undefined;
     this.setScreen(this._qualifies() ? 'name' : 'over');
   }
@@ -795,7 +793,10 @@ export class RunnerGame {
     const dt = Math.min(0.033, Math.max(0, (now - this.last) / 1000));
     this.last = now;
     if (this.screen === 'play') this.step(dt);
-    if (this.screen !== 'pause') this._moveScenery(dt);
+    if (this.screen !== 'pause') {
+      this._moveScenery(dt);
+      this._moveBits(dt);
+    }
     // The shake fades on every screen: a last hit sets it just before the
     // game-over screen, where step() no longer runs (it shook forever)
     this.shake = Math.max(0, this.shake - dt * 2);

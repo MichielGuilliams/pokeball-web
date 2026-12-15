@@ -7,7 +7,7 @@
   <meta name="theme-color" content="#e3350d">
   <link rel="icon" href="icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="icon-180.png">
-  <link rel="stylesheet" href="css/style.css?v=e51bd4ef">
+  <link rel="stylesheet" href="css/style.css?v=458be0e7">
   <!-- The Piper voice library imports "onnxruntime-web" by name; this tells the browser where it is -->
   <script type="importmap">
     { "imports": { "onnxruntime-web": "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.18.0/dist/esm/ort.min.js" } }
@@ -35,12 +35,14 @@
   <header>
     <div class="logo" aria-hidden="true"></div>
     <div class="title">
-      <h1>Pokeball Games</h1>
+      <h1>Pokéball Games</h1>
       <p id="status-line" data-i18n="status.notConnected">Not connected</p>
     </div>
     <div id="battery" class="battery" hidden>
-      <span class="bat-icon"><span class="bat-fill"></span><span class="bat-bolt">⚡</span></span>
-      <span class="bat-pct"></span>
+      <span class="bat-icon">
+        <span class="bat-track"><span class="bat-fill"></span></span>
+        <span class="bat-label"><span class="bat-bolt" aria-hidden="true">⚡</span><span class="bat-pct"></span></span>
+      </span>
     </div>
     <button id="btn-connect" class="primary" data-i18n="btn.connect">Connect</button>
     <button id="btn-sleep" class="icon-btn" data-i18n-title="btn.sleep">😴</button>
@@ -53,10 +55,10 @@
 
   <!-- Top menu: which page of the app is shown -->
   <nav id="view-tabs" class="view-tabs" role="tablist">
-    <button role="tab" data-view="games" data-i18n="view.games">🎮 Games</button>
-    <button role="tab" data-view="players" data-i18n="view.players">👥 Players</button>
-    <button role="tab" data-view="scores" data-i18n="view.scores">🏆 Leaderboard</button>
-    <button role="tab" data-view="alarm" data-i18n="view.alarm" hidden>⏰ Timer</button>
+    <button role="tab" data-view="games"><span class="tab-ico" aria-hidden="true">🎮</span><span data-i18n="view.games">Games</span></button>
+    <button role="tab" data-view="players"><span class="tab-ico" aria-hidden="true">👥</span><span data-i18n="view.players">Players</span></button>
+    <button role="tab" data-view="scores"><span class="tab-ico" aria-hidden="true">🏆</span><span data-i18n="view.scores">Leaderboard</span></button>
+    <button role="tab" data-view="alarm" hidden><span class="tab-ico" aria-hidden="true">⏰</span><span data-i18n="view.alarm">Timer</span></button>
   </nav>
 
   <main>
@@ -139,6 +141,7 @@
       <div class="row">
         <button id="btn-who-recall" class="primary" data-i18n="who.recall">Call it back</button>
         <button id="btn-who-pick" data-i18n="who.pick">Choose Pokémon</button>
+        <button id="btn-who-stop" class="danger" data-i18n="who.stopRec" hidden>Stop recording</button>
       </div>
     </section>
 
@@ -317,6 +320,6 @@
     </li>
   </template>
 
-  <script type="module" src="js/app.js?v=e51bd4ef"></script>
+  <script type="module" src="js/app.js?v=458be0e7"></script>
 </body>
 </html>

@@ -1,6 +1,6 @@
 // Web Bluetooth client for the Pokeball firmware. Protocol: docs/PROTOCOL.md
 
-import { getLang } from './i18n.js?v=e51bd4ef';
+import { getLang } from './i18n.js?v=458be0e7';
 
 const uuid = (n) => `c0deba11-${n}-4f6b-9b5e-706f6b656261`;
 export const SVC_UUID = uuid('0001');
@@ -43,13 +43,17 @@ export class PokeballBLE extends EventTarget {
   }
 
   async connect() {
-    this.device = await navigator.bluetooth.requestDevice({
+    const dev = await navigator.bluetooth.requestDevice({
       filters: [{ services: [SVC_UUID] }, { namePrefix: 'Pokeball' }],
       optionalServices: [SVC_UUID],
     });
-    this.device.addEventListener('gattserverdisconnected', () => {
-      this.dispatchEvent(new Event('disconnected'));
-    });
+    if (!this._onDisconnect) {
+      this._onDisconnect = () => this.dispatchEvent(new Event('disconnected'));
+    }
+    this.device?.removeEventListener('gattserverdisconnected', this._onDisconnect);
+    this.device = dev;
+    this.device.removeEventListener('gattserverdisconnected', this._onDisconnect);
+    this.device.addEventListener('gattserverdisconnected', this._onDisconnect);
     this.safeTransfers = false;
     const server = await this.device.gatt.connect();
     const svc = await server.getPrimaryService(SVC_UUID);
@@ -107,15 +111,21 @@ export class PokeballBLE extends EventTarget {
 
   _waitFor(pred, timeoutMs) {
     return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => { this.removeEventListener('message', on); reject(new Error('timeout')); }, timeoutMs);
+      const cleanup = () => {
+        clearTimeout(timer);
+        this.removeEventListener('message', on);
+        this.removeEventListener('disconnected', onDisc);
+      };
+      const timer = setTimeout(() => { cleanup(); reject(new Error('timeout')); }, timeoutMs);
+      const onDisc = () => { cleanup(); reject(new Error('Disconnected')); };
       const on = (e) => {
         const r = pred(e.detail);
         if (r === undefined) return;
-        clearTimeout(timer);
-        this.removeEventListener('message', on);
+        cleanup();
         r instanceof Error ? reject(r) : resolve(e.detail);
       };
       this.addEventListener('message', on);
+      this.addEventListener('disconnected', onDisc);
     });
   }
 
@@ -154,7 +164,7 @@ export class PokeballBLE extends EventTarget {
    */
   async transfer(target, bytes, opts = {}) {
     // ?compat in the address forces compatible mode (to test it on a PC)
-    const safe = this.safeTransfers || PokeballBLE.ios() || /[?&]compat/.test(location.search);
+    const safe = this.safeTransfers || PokeballBLE.ios() || /[?&]compat(?:=|&|$)/.test(location.search);
     try {
       return await this._transfer(target, bytes, opts, safe);
     } catch (e) {
@@ -174,7 +184,7 @@ export class PokeballBLE extends EventTarget {
     };
     const total = bytes.length;
     const readyP = this._waitFor(xferMsg('ready'), 20000);
-    await this._xferCtrl({ op: 'begin', target, path, size: total });
+    try { await this._xferCtrl({ op: 'begin', target, path, size: total }); } catch (e) { readyP.catch(() => {}); throw e; }
     const ready = await readyP;
 
     const dataChar = this.chars.xferData;
@@ -215,17 +225,24 @@ export class PokeballBLE extends EventTarget {
       }
       wake?.();
     };
-    // Waits until cond() is true; fails if the ball reports an error or goes quiet.
+    // Waits until cond() is true; fails if the ball reports an error, disconnects, or goes quiet.
     const waitAck = (cond, quietMs) => new Promise((resolve, reject) => {
       let timer;
+      const cleanup = () => {
+        clearTimeout(timer);
+        wake = null;
+        this.removeEventListener('disconnected', onDisc);
+      };
+      const onDisc = () => { cleanup(); reject(new Error('Disconnected')); };
       const check = () => {
         if (failed) { cleanup(); reject(failed); return true; }
+        if (!this.connected) { cleanup(); reject(new Error('Disconnected')); return true; }
         if (cond()) { cleanup(); resolve(); return true; }
         return false;
       };
       const arm = () => { clearTimeout(timer); timer = setTimeout(() => { cleanup(); reject(new Error('The ball stopped responding')); }, quietMs); };
-      const cleanup = () => { clearTimeout(timer); wake = null; };
       if (check()) return;
+      this.addEventListener('disconnected', onDisc);
       arm();
       wake = () => { if (!check()) arm(); };   // any ack restarts the quiet timer
     });
@@ -328,7 +345,7 @@ export class PokeballBLE extends EventTarget {
     }
 
     const done = this._waitFor(xferMsg('done'), 30000);
-    await this._xferCtrl({ op: 'end' });
+    try { await this._xferCtrl({ op: 'end' }); } catch (e) { done.catch(() => {}); throw e; }
     return done;
   }
 }

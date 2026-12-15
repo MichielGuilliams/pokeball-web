@@ -1,14 +1,14 @@
-import { PokeballBLE } from './pokeball-ble.js?v=e51bd4ef';
-import { VoiceRecorder, playPcm } from './recorder.js?v=e51bd4ef';
-import { t, tErr, gameName, gameDesc, getLang, setLang, applyStatic } from './i18n.js?v=e51bd4ef';
-import { Pokedex } from './pokedex.js?v=e51bd4ef';
-import { allSpecies } from './pokedex-brain.js?v=e51bd4ef';
-import { matchGame } from './voice-games.js?v=e51bd4ef';
-import { setVoiceFx, VOICE_FX_DEFAULTS, VOICE_PRESETS, presetOf } from './pokedex-speech.js?v=e51bd4ef';
-import { FlightGame } from './flight.js?v=e51bd4ef';
-import { RunnerGame } from './runner.js?v=e51bd4ef';
-import { AlarmTab } from './alarm.js?v=e51bd4ef';
-import { chosenPokemon, openPicker, pokemonList, pokemonPic } from './who.js?v=e51bd4ef';
+import { PokeballBLE } from './pokeball-ble.js?v=458be0e7';
+import { VoiceRecorder, playPcm } from './recorder.js?v=458be0e7';
+import { t, tErr, gameName, gameDesc, getLang, setLang, applyStatic } from './i18n.js?v=458be0e7';
+import { Pokedex } from './pokedex.js?v=458be0e7';
+import { allSpecies } from './pokedex-brain.js?v=458be0e7';
+import { matchGame } from './voice-games.js?v=458be0e7';
+import { setVoiceFx, VOICE_FX_DEFAULTS, VOICE_PRESETS, presetOf } from './pokedex-speech.js?v=458be0e7';
+import { FlightGame } from './flight.js?v=458be0e7';
+import { RunnerGame } from './runner.js?v=458be0e7';
+import { AlarmTab } from './alarm.js?v=458be0e7';
+import { chosenPokemon, openPicker, pokemonList, pokemonPic } from './who.js?v=458be0e7';
 
 const $ = (s) => document.querySelector(s);
 const ble = new PokeballBLE();
@@ -122,14 +122,17 @@ ble.addEventListener('disconnected', () => {
   document.body.classList.remove('connected');
   state.conn = 'none';
   state.info = null;
+  state.current = null;
+  state.paused = false;
+  state.motionLog = false;
   state.lock = null;
   lowBatteryShown = false;
   renderLock();
   who.run?.abort.abort();
   who.out = null;
   alarm.lost();
-  flight?.lost();
-  runner?.lost();
+  closeFlight();
+  closeRunner();
   $('#btn-menu').classList.remove('has-update');
   for (const id of ['#sum-sound', '#sum-device']) $(id).textContent = '';
   $('#sum-device').classList.remove('alert');
@@ -345,7 +348,7 @@ function renderBattery() {
     return;
   }
   const pct = Math.max(0, Math.min(100, Math.round(i.bat)));
-  box.querySelector('.bat-fill').style.width = `calc(${pct}% - 2px)`;
+  box.querySelector('.bat-fill').style.width = `${pct}%`;
   box.querySelector('.bat-pct').textContent = `${pct}%`;
   box.classList.toggle('charging', !!i.chg);
   box.classList.toggle('low', pct <= 15);
@@ -390,8 +393,21 @@ function showTimes(opts) {
   for (const c of ['.o-min', '.o-max']) opts.querySelector(c).closest('label').hidden = endless;
 }
 
+let gamesRenderPending = false;
+$('#games').addEventListener('focusout', () => {
+  if (!gamesRenderPending) return;
+  setTimeout(() => { if (gamesRenderPending) renderGames(); }, 0);
+});
+
 function renderGames() {
   const box = $('#games');
+  const ae = document.activeElement;
+  if (box.contains(ae) && (ae.tagName === 'INPUT' || ae.tagName === 'SELECT')) {
+    gamesRenderPending = true;
+    renderView();
+    return;
+  }
+  gamesRenderPending = false;
   box.innerHTML = '';
   for (const g of state.games) {
     if (!g) continue;
@@ -481,10 +497,12 @@ function renderGames() {
         if (f.tagName === 'SELECT' && f.selectedIndex < 0) f.selectedIndex = 0;   // that song is gone
       }
       if (g.id === 'pass_to') showTimes(opts);
-      opts.addEventListener('change', () => {
+      const saveOpts = () => {
         gameOpts[g.id] = Object.fromEntries(
           [...opts.querySelectorAll('input, select')].map((f) => [f.className, f.value]));
-      });
+      };
+      opts.addEventListener('input', saveOpts);
+      opts.addEventListener('change', saveOpts);
     }
     if (locked) {
       const n = document.createElement('div');
@@ -510,8 +528,12 @@ function renderGames() {
       if (g.id === WHO) { await (chosenPokemon().size ? startWho() : pickWho()); return; }
       const options = {};
       if (g.id === 'hot_potato') {
-        options.min = parseInt(el.querySelector('.o-min').value, 10);
-        options.max = parseInt(el.querySelector('.o-max').value, 10);
+        let min = parseInt(el.querySelector('.o-min').value, 10);
+        let max = parseInt(el.querySelector('.o-max').value, 10);
+        if (!Number.isFinite(min)) min = 10;
+        if (!Number.isFinite(max)) max = 25;
+        options.min = Math.min(min, max);
+        options.max = Math.max(min, max);
       }
       if (g.id === 'freeze_dance') {
         const react = parseFloat(el.querySelector('.o-react')?.value);
@@ -524,8 +546,13 @@ function renderGames() {
       if (g.id === 'pass_to') {
         options.level = parseInt(el.querySelector('.o-level').value, 10);
         if (options.level !== ENDLESS) {
-          options.min = parseInt(el.querySelector('.o-min').value, 10);
-          options.max = parseInt(el.querySelector('.o-max').value, 10);
+          const [defMax, defMin] = PASS_TO_TIMES[options.level] || [12, 6];
+          let min = parseInt(el.querySelector('.o-min').value, 10);
+          let max = parseInt(el.querySelector('.o-max').value, 10);
+          if (!Number.isFinite(min)) min = defMin;
+          if (!Number.isFinite(max)) max = defMax;
+          options.min = Math.min(min, max);
+          options.max = Math.max(min, max);
         }
       }
       await ble.command({ cmd: 'start_game', game: g.id, options });
@@ -537,7 +564,10 @@ function renderGames() {
   renderView();
 }
 
-$('#btn-stop').addEventListener('click', () => safe(() => ble.command({ cmd: 'stop_game' })));
+$('#btn-stop').addEventListener('click', () => safe(() => {
+  if (state.current === WHO) who.run?.abort.abort();
+  return ble.command({ cmd: 'stop_game' });
+}));
 $('#btn-press').addEventListener('click', () => safe(() => ble.command({ cmd: 'button' })));
 
 // ------------------------------------------------------------ timer and alarm
@@ -693,7 +723,7 @@ function webBoard(game) {
     names: () => state.players.filter((p) => p?.active && p.name).map((p) => p.name),
     save: async (r) => {
       const res = ble._waitFor((m) => (m.t === 'result' && m.game === game ? true : undefined), 8000);
-      await ble.command({ cmd: 'add_score', game, ...r });
+      try { await ble.command({ cmd: 'add_score', game, ...r }); } catch (e) { res.catch(() => {}); throw e; }
       return (await res).rank;
     },
   };
@@ -746,6 +776,7 @@ async function recordWho(run) {
   await pokedex.sendNameList(ready, lang);
   if (signal.aborted) return;
   await ble.command({ cmd: 'start_game', game: WHO });
+  run.started = true;
   run.total = missing.length;
   renderWho();
   if (!missing.length) return;
@@ -764,7 +795,14 @@ async function recordWho(run) {
 }
 
 function whoMessage(m) {
-  if (m.game !== WHO) { if (m.msg === 'started' || m.msg === 'stopped') who.out = null; renderWho(); return; }
+  if (m.game !== WHO) {
+    if (m.msg === 'started' || m.msg === 'stopped') {
+      who.out = null;
+      if (who.run?.started) who.run.abort.abort();
+    }
+    renderWho();
+    return;
+  }
   if (m.msg === 'call') who.out = m.name;
   else if (m.msg === 'recall' || m.msg === 'started') who.out = null;
   if (m.msg === 'call' && !who.list) pokemonList().then((l) => { who.list = l; renderWho(); renderNowPlaying(); }).catch(() => {});
@@ -785,8 +823,9 @@ function renderWho() {
     pic.className = 'who-pic back';     // shrinks away in a red glow
   }
   $('#who-name').textContent = who.out ? whoName(who.out) : '';
-  $('#btn-who-recall').disabled = state.current !== WHO;
+  $('#btn-who-recall').disabled = state.current !== WHO || !who.out;
   const r = who.run;
+  $('#btn-who-stop').hidden = !r;
   $('#who-status').textContent = r && r.pct != null ? t('pokedex.s.loadingVoice', { pct: Math.round(r.pct) })
     : r?.total ? t('who.recording', { n: r.done, total: r.total })
     : r ? t('who.preparing') : who.msg || t('who.hint');
@@ -795,6 +834,7 @@ function renderWho() {
 }
 $('#btn-who-recall').addEventListener('click', () => safe(() => ble.command({ cmd: 'button' })));
 $('#btn-who-pick').addEventListener('click', () => safe(pickWho));
+$('#btn-who-stop').addEventListener('click', () => who.run?.abort.abort());
 
 // ------------------------------------------------------------ leaderboard
 
@@ -871,7 +911,8 @@ function renderScores() {
   let rows = state.scores.filter((s) => s && (s.game || 'pass_to') === game);
   const isNew = (s) => {
     const r = state.lastResult;
-    return !!r && (r.game || 'pass_to') === game && r.rank === s.rank && (game === 'shake_it' || r.players === s.players || (isWebGame(game) && r.level === s.level));
+    return !!r && (r.game || 'pass_to') === game && r.rank === s.rank
+      && (game === 'shake_it' || (isWebGame(game) ? r.level === s.level : r.players === s.players));
   };
   // Pass To...: a list per number of players. Sky Pilot: per level
   $('#score-tabs').hidden = game === 'shake_it';
@@ -1025,7 +1066,7 @@ function renderPlayers() {
       recorder = new VoiceRecorder();
       rec.classList.add('recording');
       rec.textContent = t('player.recording');
-      recorder.start().catch((e) => { toast(t('player.mic', { msg: e.message })); recorder = null; rec.classList.remove('recording'); });
+      recorder.start().catch((e) => { toast(t('player.mic', { msg: e.message })); recorder = null; rec.classList.remove('recording'); rec.textContent = t('player.rec'); });
     };
     const stopRec = () => safe(async () => {
       if (!recorder) return;
@@ -1088,10 +1129,11 @@ $('#btn-save-players').addEventListener('click', () => safe(async () => {
       delete p.pcm;
       p.clip = true;
     }
+    state.players = state.players.filter((p) => p.name.trim()).map((p) => ({ ...p, name: p.name.trim() }));
     state.playersDirty = false;
+    renderPlayers();
     renderSaveBtn();
     toast(t('players.saved'));
-    await ble.command({ cmd: 'get_info', time: Math.floor(Date.now() / 1000) });   // refresh from the ball
   } finally {
     btn.disabled = false;
     if (state.playersDirty) renderSaveBtn();
@@ -1560,8 +1602,12 @@ pokedex.addEventListener('command', (e) => safe(async () => {
     await ble.command({ cmd: 'voice_command', ok: false });
     return;
   }
-  if (g.id === WHO && chosenPokemon().size) startWho().catch((e) => console.warn('who:', e));   // records for minutes: don't wait
-  else await ble.command({ cmd: 'start_game', game: g.id });
+  if (g.id === WHO && chosenPokemon().size) {
+    startWho().catch((e) => {
+      console.warn('who:', e);
+      if (ble.connected && state.current !== WHO) ble.command({ cmd: 'voice_command', ok: false }).catch(() => {});
+    });
+  } else await ble.command({ cmd: 'start_game', game: g.id });
 }));
 pokedex.addEventListener('error', (e) => { pdx.status = { state: 'error', message: e.detail.message }; renderPokedex(); });
 
@@ -1824,6 +1870,8 @@ function renderAll() {
   renderNowPlaying();
   renderPokedex();
   renderWho();
+  flight?.relabel();
+  runner?.relabel();
   alarm.render();
   renderFx();
   renderDex();
@@ -1841,7 +1889,10 @@ $('#lang').value = getLang();
 $('#lang').addEventListener('change', (e) => {
   setLang(e.target.value);
   renderAll();
-  autoPrepare();   // speech for the new language, in the background
+  if (ble.connected && state.info?.mic) autoPrepare();   // speech for the new language, in the background
+  if (ble.connected && state.info && cmpVersion(state.info.fw, '0.7.50') >= 0) {
+    ble.command({ cmd: 'set_lang', lang: getLang() }).catch(() => {});
+  }
 });
 renderAll();
 

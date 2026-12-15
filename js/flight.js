@@ -6,8 +6,8 @@
 // The sensor can sit in the ball at any angle, so the player shows once which
 // way is right (saved). Every game starts with "hold it comfortably and press":
 // that position is the middle.
-import { t, getLang } from './i18n.js?v=e51bd4ef';
-import { bigScreen, setupBigScreen } from './bigscreen.js?v=e51bd4ef';
+import { t, getLang } from './i18n.js?v=458be0e7';
+import { bigScreen, setupBigScreen } from './bigscreen.js?v=458be0e7';
 
 const W = 360, H = 640;                 // game world; scaled to the screen
 const FULL_TILT = 22 * Math.PI / 180;   // this much tilt = full speed
@@ -68,7 +68,8 @@ export class Tilt {
   constructor() {
     this.center = null;
     this.right = null;         // which way "up" moves when tilting right
-    const saved = JSON.parse(store.get(KEY_RIGHT) || 'null');
+    let saved = null;
+    try { saved = JSON.parse(store.get(KEY_RIGHT) || 'null'); } catch { /* ignore corrupted value */ }
     this.savedRight = isVec(saved) ? saved : null;
   }
 

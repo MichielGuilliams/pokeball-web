@@ -6,32 +6,51 @@ const MAX_SECONDS = 2.5;
 
 export class VoiceRecorder {
   async start() {
-    this.stream = await navigator.mediaDevices.getUserMedia({
+    this.aborted = false;
+    const stream = await navigator.mediaDevices.getUserMedia({
       audio: { echoCancellation: true, noiseSuppression: true },
     });
+    if (this.aborted) {
+      stream.getTracks().forEach((t) => t.stop());
+      return;
+    }
+    this.stream = stream;
     this.chunks = [];
     this.rec = new MediaRecorder(this.stream);
+    this.stopped = new Promise((r) => { this.rec.onstop = r; });
     this.rec.ondataavailable = (e) => e.data.size && this.chunks.push(e.data);
     this.rec.start();
     // safety stop
-    this.timer = setTimeout(() => this.rec.state === 'recording' && this.rec.stop(), (MAX_SECONDS + 1.5) * 1000);
+    this.timer = setTimeout(() => {
+      if (this.rec?.state === 'recording') this.rec.stop();
+    }, (MAX_SECONDS + 1.5) * 1000);
   }
 
   /** Stops recording and returns an Int16Array at 16 kHz. */
   async stop() {
+    this.aborted = true;
     clearTimeout(this.timer);
-    const stopped = new Promise((r) => (this.rec.onstop = r));
+    if (!this.rec) {
+      this.stream?.getTracks().forEach((t) => t.stop());
+      return new Int16Array(0);
+    }
     if (this.rec.state === 'recording') this.rec.stop();
-    await stopped;
-    this.stream.getTracks().forEach((t) => t.stop());
+    await this.stopped;
+    this.stream?.getTracks().forEach((t) => t.stop());
 
     const blob = new Blob(this.chunks, { type: this.rec.mimeType });
+    if (!blob.size) return new Int16Array(0);
     const ctx = new AudioContext();
-    const decoded = await ctx.decodeAudioData(await blob.arrayBuffer());
-    ctx.close();
+    let decoded;
+    try {
+      decoded = await ctx.decodeAudioData(await blob.arrayBuffer());
+    } finally {
+      ctx.close();
+    }
 
     // Resample to 16 kHz mono
     const len = Math.ceil(decoded.duration * RATE);
+    if (len <= 0) return new Int16Array(0);
     const off = new OfflineAudioContext(1, len, RATE);
     const src = off.createBufferSource();
     src.buffer = decoded;
@@ -73,6 +92,7 @@ function toPcm16(f) {
 
 /** Plays a 16 kHz PCM clip in the browser (preview). */
 export function playPcm(pcm) {
+  if (!pcm?.length) return;
   const ctx = new AudioContext();
   const buf = ctx.createBuffer(1, pcm.length, RATE);
   const ch = buf.getChannelData(0);
