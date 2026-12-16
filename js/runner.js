@@ -8,8 +8,8 @@
 // The ball sends {"t":"hop","j":jumps,"b":presses}: counters, so a lost
 // notification only delays an action. It also comes 4 times a second as a
 // sign of life.
-import { t, getLang } from './i18n.js?v=e95b2793';
-import { setupBigScreen } from './bigscreen.js?v=e95b2793';
+import { t, getLang } from './i18n.js?v=55d528e4';
+import { setupBigScreen } from './bigscreen.js?v=55d528e4';
 
 const W = 640, H = 360;               // game world; scaled to the screen
 const GROUND = 300;                    // y of the path

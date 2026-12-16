@@ -1,15 +1,15 @@
-import { PokeballBLE } from './pokeball-ble.js?v=e95b2793';
-import { VoiceRecorder, playPcm } from './recorder.js?v=e95b2793';
-import { t, tErr, gameName, gameDesc, getLang, setLang, applyStatic } from './i18n.js?v=e95b2793';
-import { Pokedex } from './pokedex.js?v=e95b2793';
-import { allSpecies } from './pokedex-brain.js?v=e95b2793';
-import { matchGame } from './voice-games.js?v=e95b2793';
-import { setVoiceFx, VOICE_FX_DEFAULTS, VOICE_PRESETS, presetOf } from './pokedex-speech.js?v=e95b2793';
-import { FlightGame } from './flight.js?v=e95b2793';
-import { RunnerGame } from './runner.js?v=e95b2793';
-import { AlarmTab } from './alarm.js?v=e95b2793';
-import { chosenPokemon, openPicker, pokemonList, pokemonPic } from './who.js?v=e95b2793';
-import { openGameHelp } from './game-help.js?v=e95b2793';
+import { PokeballBLE } from './pokeball-ble.js?v=55d528e4';
+import { VoiceRecorder, playPcm } from './recorder.js?v=55d528e4';
+import { t, tErr, gameName, gameDesc, getLang, setLang, applyStatic } from './i18n.js?v=55d528e4';
+import { Pokedex } from './pokedex.js?v=55d528e4';
+import { allSpecies } from './pokedex-brain.js?v=55d528e4';
+import { matchGame } from './voice-games.js?v=55d528e4';
+import { setVoiceFx, VOICE_FX_DEFAULTS, VOICE_PRESETS, presetOf } from './pokedex-speech.js?v=55d528e4';
+import { FlightGame } from './flight.js?v=55d528e4';
+import { RunnerGame } from './runner.js?v=55d528e4';
+import { AlarmTab } from './alarm.js?v=55d528e4';
+import { chosenPokemon, openPicker, pokemonList, pokemonPic } from './who.js?v=55d528e4';
+import { openGameHelp } from './game-help.js?v=55d528e4';
 
 const $ = (s) => document.querySelector(s);
 const ble = new PokeballBLE();
@@ -470,9 +470,11 @@ function renderGames() {
   const hasOpts = (g) => ['hot_potato', 'pass_to', 'hide_seek', 'echo', 'sleepy_ball', 'jump_challenge', 'ball_says', WHO].includes(g.id)
     || (g.id === 'freeze_dance' && hasEndless());
   const ordered = state.games.filter(Boolean).sort((a, b) => Number(hasOpts(b)) - Number(hasOpts(a)));
+  const activePlayers = state.players.filter((p) => p?.active).length;
   for (const g of ordered) {
     const locked = !!state.lock && (state.lock.all || state.lock.games.includes(g.id));
-    const disabled = (g.imu && state.info && !state.info.imu) || locked || alarm.onBreak;
+    const need2 = g.id === 'pass_to' && activePlayers === 1;
+    const disabled = (g.imu && state.info && !state.info.imu) || locked || alarm.onBreak || need2;
     const el = document.createElement('div');
     el.className = 'game' + (state.current === g.id ? ' active' : '');
     el.dataset.game = g.id;
@@ -624,6 +626,11 @@ function renderGames() {
       const n = document.createElement('div');
       n.className = 'locked paused';
       n.textContent = t('al.gamePaused');
+      el.appendChild(n);
+    } else if (need2) {
+      const n = document.createElement('div');
+      n.className = 'needs';
+      n.textContent = t('game.needs2Players');
       el.appendChild(n);
     } else if (disabled) {
       const n = document.createElement('div');
@@ -1065,9 +1072,11 @@ function renderScores() {
   }
   if (game === 'pass_to') {
     const playing = state.players.filter((p) => p?.active).length;
-    const counts = [...new Set([...rows.map((s) => s.players), playing])].sort((a, b) => a - b);
-    let tab = state.scoreTab ?? playing;
-    if (!counts.includes(tab)) tab = playing;
+    const fallback = playing === 1 ? 2 : playing;
+    const counts = [...new Set([...rows.map((s) => s.players), ...(playing === 1 ? [] : [playing])])].sort((a, b) => a - b);
+    if (!counts.length) counts.push(2);
+    let tab = state.scoreTab ?? fallback;
+    if (!counts.includes(tab)) tab = counts.includes(fallback) ? fallback : counts[0];
     state.shownScoreTab = tab;
     scoreButtons('#score-tabs', counts, tab, tabLabel, (n) => { state.scoreTab = n; });
     rows = rows.filter((s) => s.players === tab);
@@ -1166,6 +1175,7 @@ function renderPlayersBar() {
     li.querySelector('.p-active').checked = on;
   });
   renderScores();   // the list for this number of players
+  renderGames();    // Pass To... disables with 1 active player
 }
 
 // Saved on the ball at once (the other player changes wait for "Save to ball").

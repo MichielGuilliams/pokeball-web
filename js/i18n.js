@@ -51,6 +51,7 @@ const STRINGS = {
     'game.opts': 'Options',
     'game.nowPlaying': '▶ Now playing',
     'game.needsImu': 'Needs the motion sensor',
+    'game.needs2Players': 'Needs at least 2 players',
     'pass.easy': 'Easy (5 passes)',
     'pass.normal': 'Normal (10 passes)',
     'pass.hard': 'Hard (15 passes)',
@@ -314,7 +315,7 @@ const STRINGS = {
     'ballSays': 'Ball says: {msg}',
 
     'st.started': 'Started!', 'st.running': 'Music is playing…', 'st.boom': '💥 BOOM!',
-    'st.waiting': 'Press the button for the next round', 'st.pass': 'Pass the ball!',
+    'st.waiting': 'Press the button for the next round', 'st.press_start': 'Press the button to start', 'st.pass': 'Pass the ball!', 'st.need2players': 'Needs at least 2 players',
     'st.timeout': '⏰ Too slow, try again!', 'st.gameover': '⏰ Time\'s up! Game over', 'st.record': '🏆 New record!',
     'st.catch': 'Nice catch!', 'st.drop': 'Oops, dropped', 'st.win': '🎉 You did it!',
     'st.dance': 'Dance!', 'st.freeze': 'FREEZE!', 'st.moved': 'You moved!', 'st.lazy': 'You have to dance!', 'st.fly': 'Have a good flight!', 'st.run': 'Run!', 'st.toomany': 'Too many fails: game over', 'st.frozen': 'Perfectly frozen!',
@@ -477,6 +478,7 @@ const STRINGS = {
     'game.opts': 'Opties',
     'game.nowPlaying': '▶ Speelt nu',
     'game.needsImu': 'Bewegingssensor nodig',
+    'game.needs2Players': 'Minstens 2 spelers nodig',
     'pass.easy': 'Makkelijk (5 keer)',
     'pass.normal': 'Normaal (10 keer)',
     'pass.hard': 'Moeilijk (15 keer)',
@@ -763,7 +765,7 @@ const STRINGS = {
     'ballSays': 'Melding van de bal: {msg}',
 
     'st.started': 'Gestart!', 'st.running': 'De muziek speelt…', 'st.boom': '💥 BOEM!',
-    'st.waiting': 'Druk op de knop voor de volgende ronde', 'st.pass': 'Geef de bal door!',
+    'st.waiting': 'Druk op de knop voor de volgende ronde', 'st.press_start': 'Druk op de knop om te starten', 'st.pass': 'Geef de bal door!', 'st.need2players': 'Minstens 2 spelers nodig',
     'st.timeout': '⏰ Te laat, probeer opnieuw!', 'st.gameover': '⏰ De tijd is om! Spel voorbij', 'st.record': '🏆 Nieuw record!',
     'st.catch': 'Goed gevangen!', 'st.drop': 'Oeps, gevallen!', 'st.win': '🎉 Gelukt!',
     'st.dance': 'Dansen!', 'st.freeze': 'BEVRIES!', 'st.moved': 'Je bewoog!', 'st.lazy': 'Blijf dansen!', 'st.fly': 'Goede vlucht!', 'st.run': 'Rennen maar!', 'st.toomany': 'Te veel fouten: spel voorbij', 'st.frozen': 'Super stil!',
@@ -889,6 +891,7 @@ const STRINGS = {
 
     // Messages from the ball / transfer code (English originals as keys)
     'err.this game needs the motion sensor': 'dit spel heeft de bewegingssensor nodig',
+    'err.pass to needs at least 2 players': 'minstens 2 spelers nodig voor Doorgeven aan...',
     'err.no SD card': 'geen SD-kaart geplaatst',
     'err.could not save the song choice': 'kon de liedjeskeuze niet opslaan',
     'err.this needs the motion sensor': 'hiervoor is de bewegingssensor nodig',
