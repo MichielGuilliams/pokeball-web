@@ -13,9 +13,9 @@
 // Events (CustomEvent detail):
 //   'status'  { state: 'listening' | 'loading' (pct) | 'transcribing' | 'thinking' | 'speaking' | 'sending' | 'idle' }
 //   'question' { text }      'answer' { text, pokemon, kind }      'error' { message }
-import { AdpcmState, adpcmDecode, adpcmEncode } from './adpcm.js?v=20193ffe';
-import { allSpecies, answerFor, answerQuestion, loadPronunciations, notRecognised, rankPokemon, sayPokemon, spokenText, writtenNames } from './pokedex-brain.js?v=20193ffe';
-import { VOICE_PRESETS, listenerInfo, requireVoiceWorker, loadListener, preloadNaturalVoice, preloadSpeaker, recogniseName, speak, transcribe, voiceFx } from './pokedex-speech.js?v=20193ffe';
+import { AdpcmState, adpcmDecode, adpcmEncode } from './adpcm.js?v=e95b2793';
+import { allSpecies, answerFor, answerQuestion, loadPronunciations, notRecognised, rankPokemon, sayPokemon, spokenText, writtenNames } from './pokedex-brain.js?v=e95b2793';
+import { VOICE_PRESETS, listenerInfo, requireVoiceWorker, loadListener, preloadNaturalVoice, preloadSpeaker, recogniseName, speak, transcribe, voiceFx } from './pokedex-speech.js?v=e95b2793';
 
 // Raise when the answer text or the voice processing changes: saved answers
 // then go to a new folder (the old ones are no longer used)
@@ -143,26 +143,81 @@ export class Pokedex extends EventTarget {
     }
   }
 
-  // The recording without the button clicks: 0.25 s off the start and 0.1 s
-  // off the end (when there is enough left), then made louder. Also kept as lastRecording: exactly what goes
-  // to Whisper, before any processing ('recording' event; debug mode: play /
-  // download as .wav to check the microphone)
+  // Cleans the recording before sending it to Whisper: trims the ES7210 turn-on
+  // spike (50 ms) and button-release snap (60 ms), counter-EQs the 3D-printed
+  // shell's bass boom so consonants stand out cleanly, and normalises volume.
+  // Also kept as lastRecording ('recording' event; debug mode: play / download .wav).
   _keepRecording(rec) {
     const total = rec.chunks.reduce((a, c) => a + c.length, 0);
-    let pcm = new Int16Array(total);
+    let raw = new Int16Array(total);
     let o = 0;
-    for (const c of rec.chunks) { pcm.set(c, o); o += c.length; }
-    // the press click rings for ~0.25 s, the release click is shorter
-    const head = Math.round(rec.rate * 0.25), tail = Math.round(rec.rate * 0.1);
-    if (pcm.length > 2 * (head + tail)) pcm = pcm.slice(head, pcm.length - tail);
-    // Louder: the loudest point to 90 % (at most x30 = +30 dB, so silence
-    // doesn't turn into loud hiss)
+    for (const c of rec.chunks) { raw.set(c, o); o += c.length; }
+    const rate = rec.rate || 16000;
+    // Measured on the ball: ES7210 turn-on spike ends by 38 ms, release click is -40..0 ms
+    const head = Math.round(rate * 0.05), tail = Math.round(rate * 0.06);
+    if (raw.length > head + tail + Math.round(rate * 0.15)) raw = raw.subarray(head, raw.length - tail);
+
+    const n = raw.length;
+    const x = new Float32Array(n);
+    for (let i = 0; i < n; i++) x[i] = raw[i] / 32768;
+
+    // Zero-ringing biquad (steady-state DC init prevents turn-on decay ringing)
+    const biquad = (type, freq, q, gainDb = 0) => {
+      if (!n) return;
+      const w = (2 * Math.PI * freq) / rate, c = Math.cos(w), alpha = Math.sin(w) / (2 * q);
+      let b0, b1, b2, a0, a1, a2;
+      if (type === 'hp') {
+        b0 = (1 + c) / 2; b1 = -(1 + c); b2 = b0;
+        a0 = 1 + alpha; a1 = -2 * c; a2 = 1 - alpha;
+      } else if (type === 'lp') {
+        b0 = (1 - c) / 2; b1 = 1 - c; b2 = b0;
+        a0 = 1 + alpha; a1 = -2 * c; a2 = 1 - alpha;
+      } else if (type === 'lowshelf') {
+        const A = 10 ** (gainDb / 40), sq = 2 * Math.sqrt(A) * alpha;
+        b0 = A * ((A + 1) - (A - 1) * c + sq);
+        b1 = 2 * A * ((A - 1) - (A + 1) * c);
+        b2 = A * ((A + 1) - (A - 1) * c - sq);
+        a0 = (A + 1) + (A - 1) * c + sq;
+        a1 = -2 * ((A - 1) + (A + 1) * c);
+        a2 = (A + 1) + (A - 1) * c - sq;
+      } else {
+        const A = 10 ** (gainDb / 40);
+        b0 = 1 + alpha * A; b1 = -2 * c; b2 = 1 - alpha * A;
+        a0 = 1 + alpha / A; a1 = -2 * c; a2 = 1 - alpha / A;
+      }
+      b0 /= a0; b1 /= a0; b2 /= a0; a1 /= a0; a2 /= a0;
+      const dcGain = (b0 + b1 + b2) / (1 + a1 + a2);
+      let x1 = x[0], x2 = x[0], y1 = x[0] * dcGain, y2 = x[0] * dcGain;
+      for (let i = 0; i < n; i++) {
+        const xi = x[i];
+        const y = b0 * xi + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2;
+        x2 = x1; x1 = xi; y2 = y1; y1 = y;
+        x[i] = y;
+      }
+    };
+
+    // Counter-EQ the closed plastic shell: cut rumble/DC decay (<160 Hz), tame
+    // the shell bass boom (-10 dB @ 480 Hz), lift consonant clarity (+3.5 dB @ 2.2 kHz),
+    // and gently roll off top-end hiss (>5 kHz) while keeping sibilants crisp for Whisper.
+    biquad('hp', 160, 0.707);
+    biquad('lowshelf', 480, 0.707, -10);
+    biquad('peak', 2200, 0.80, 3.5);
+    biquad('lp', 5000, 0.707);
+
     let peak = 0;
-    for (const x of pcm) { const a = Math.abs(x); if (a > peak) peak = a; }
-    const gain = peak ? Math.min(0.9 * 32767 / peak, 30) : 1;
-    if (gain > 1) for (let i = 0; i < pcm.length; i++) pcm[i] = Math.max(-32768, Math.min(32767, Math.round(pcm[i] * gain)));
+    for (let i = 0; i < n; i++) { const a = Math.abs(x[i]); if (a > peak) peak = a; }
+    const gain = peak > 1e-6 ? Math.min(0.9 / peak, 80) : 1;
+    const fade = Math.min(Math.round(rate * 0.015), Math.floor(n / 3));
+    const pcm = new Int16Array(n);
+    for (let i = 0; i < n; i++) {
+      let fw = 1;
+      if (i < fade) fw = i / fade;
+      else if (i >= n - fade) fw = (n - 1 - i) / fade;
+      const v = x[i] * gain * fw * 32767;
+      pcm[i] = Math.max(-32768, Math.min(32767, Math.round(v)));
+    }
     rec.pcm = pcm;
-    this.lastRecording = { pcm, rate: rec.rate, lostPackets: rec.lostPackets, purpose: rec.purpose, at: new Date(), gainDb: 20 * Math.log10(gain) };
+    this.lastRecording = { pcm, rate, lostPackets: rec.lostPackets, purpose: rec.purpose, at: new Date(), gainDb: 20 * Math.log10(gain) };
     this._emit('recording', this.lastRecording);
   }
 

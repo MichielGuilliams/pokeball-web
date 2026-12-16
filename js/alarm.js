@@ -2,7 +2,7 @@
 // the ball can take after it. The ball does the work (also asleep or without
 // this website); it sends {"t":"alarm","in":s,"break":min,"ring":bool,"left":s}
 // when something changes, and the page counts down by itself in between.
-import { t } from './i18n.js?v=20193ffe';
+import { t } from './i18n.js?v=e95b2793';
 
 const QUICK = [5, 10, 15, 20, 30, 45, 60, 90];
 const BREAKS = [0, 5, 10, 15, 30, 60, 120, 180, 240, 480, 720];

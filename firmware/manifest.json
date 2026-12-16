@@ -1,6 +1,6 @@
 {
-    "version":  "0.7.55",
+    "version":  "0.7.56",
     "file":  "pokeball.bin",
-    "notes":  "Keep BLE advertising while connected; new device takes over cleanly",
-    "date":  "2026-12-15"
+    "notes":  "Tuned Papegaai audio (shell counter-EQ, dual-mic averaging, click removal, clean voice effects)",
+    "date":  "2026-12-16"
 }

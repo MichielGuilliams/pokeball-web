@@ -1,15 +1,15 @@
-import { PokeballBLE } from './pokeball-ble.js?v=20193ffe';
-import { VoiceRecorder, playPcm } from './recorder.js?v=20193ffe';
-import { t, tErr, gameName, gameDesc, getLang, setLang, applyStatic } from './i18n.js?v=20193ffe';
-import { Pokedex } from './pokedex.js?v=20193ffe';
-import { allSpecies } from './pokedex-brain.js?v=20193ffe';
-import { matchGame } from './voice-games.js?v=20193ffe';
-import { setVoiceFx, VOICE_FX_DEFAULTS, VOICE_PRESETS, presetOf } from './pokedex-speech.js?v=20193ffe';
-import { FlightGame } from './flight.js?v=20193ffe';
-import { RunnerGame } from './runner.js?v=20193ffe';
-import { AlarmTab } from './alarm.js?v=20193ffe';
-import { chosenPokemon, openPicker, pokemonList, pokemonPic } from './who.js?v=20193ffe';
-import { openGameHelp } from './game-help.js?v=20193ffe';
+import { PokeballBLE } from './pokeball-ble.js?v=e95b2793';
+import { VoiceRecorder, playPcm } from './recorder.js?v=e95b2793';
+import { t, tErr, gameName, gameDesc, getLang, setLang, applyStatic } from './i18n.js?v=e95b2793';
+import { Pokedex } from './pokedex.js?v=e95b2793';
+import { allSpecies } from './pokedex-brain.js?v=e95b2793';
+import { matchGame } from './voice-games.js?v=e95b2793';
+import { setVoiceFx, VOICE_FX_DEFAULTS, VOICE_PRESETS, presetOf } from './pokedex-speech.js?v=e95b2793';
+import { FlightGame } from './flight.js?v=e95b2793';
+import { RunnerGame } from './runner.js?v=e95b2793';
+import { AlarmTab } from './alarm.js?v=e95b2793';
+import { chosenPokemon, openPicker, pokemonList, pokemonPic } from './who.js?v=e95b2793';
+import { openGameHelp } from './game-help.js?v=e95b2793';
 
 const $ = (s) => document.querySelector(s);
 const ble = new PokeballBLE();
