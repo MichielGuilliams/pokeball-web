@@ -1,6 +1,6 @@
 {
-    "version":  "0.7.59",
+    "version":  "0.7.61",
     "file":  "pokeball.bin",
-    "notes":  "Wait for button press after announcing a player\u0027s name so they have time to grab the ball",
-    "date":  "2026-12-16"
+    "notes":  "",
+    "date":  "2026-12-20"
 }

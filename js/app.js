@@ -1,15 +1,15 @@
-import { PokeballBLE } from './pokeball-ble.js?v=55d528e4';
-import { VoiceRecorder, playPcm } from './recorder.js?v=55d528e4';
-import { t, tErr, gameName, gameDesc, getLang, setLang, applyStatic } from './i18n.js?v=55d528e4';
-import { Pokedex } from './pokedex.js?v=55d528e4';
-import { allSpecies } from './pokedex-brain.js?v=55d528e4';
-import { matchGame } from './voice-games.js?v=55d528e4';
-import { setVoiceFx, VOICE_FX_DEFAULTS, VOICE_PRESETS, presetOf } from './pokedex-speech.js?v=55d528e4';
-import { FlightGame } from './flight.js?v=55d528e4';
-import { RunnerGame } from './runner.js?v=55d528e4';
-import { AlarmTab } from './alarm.js?v=55d528e4';
-import { chosenPokemon, openPicker, pokemonList, pokemonPic } from './who.js?v=55d528e4';
-import { openGameHelp } from './game-help.js?v=55d528e4';
+import { PokeballBLE } from './pokeball-ble.js?v=fbf6bef0';
+import { VoiceRecorder, playPcm } from './recorder.js?v=fbf6bef0';
+import { t, tErr, gameName, gameDesc, getLang, setLang, applyStatic } from './i18n.js?v=fbf6bef0';
+import { Pokedex } from './pokedex.js?v=fbf6bef0';
+import { allSpecies } from './pokedex-brain.js?v=fbf6bef0';
+import { matchGame } from './voice-games.js?v=fbf6bef0';
+import { setVoiceFx, VOICE_FX_DEFAULTS, VOICE_PRESETS, presetOf } from './pokedex-speech.js?v=fbf6bef0';
+import { FlightGame } from './flight.js?v=fbf6bef0';
+import { RunnerGame } from './runner.js?v=fbf6bef0';
+import { AlarmTab } from './alarm.js?v=fbf6bef0';
+import { chosenPokemon, openPicker, pokemonList, pokemonPic } from './who.js?v=fbf6bef0';
+import { openGameHelp } from './game-help.js?v=fbf6bef0';
 
 const $ = (s) => document.querySelector(s);
 const ble = new PokeballBLE();
@@ -172,7 +172,7 @@ function handleMessage(m) {
       break;
     case 'sensors':   // every 10 s: temperature and battery (fields only when measured)
       if (state.info) {
-        for (const k of ['temp', 'g', 'bat', 'mv', 'chg']) {
+        for (const k of ['temp', 'g', 'bat', 'mv', 'chg', 'ma']) {
           if (k in m) state.info[k] = m[k]; else delete state.info[k];
         }
         renderTemp();
@@ -370,7 +370,12 @@ function renderBattery() {
   box.classList.toggle('charging', !!i.chg);
   box.classList.toggle('low', pct <= 15);
   box.classList.toggle('mid', pct > 15 && pct <= 40);
-  const txt = t(i.chg ? 'battery.charging' : 'battery.level', { pct, v: (i.mv / 1000).toFixed(2) });
+  const hasMa = typeof i.ma === 'number';
+  const ma = hasMa ? `${i.ma > 0 ? '+' : ''}${Math.round(i.ma)}` : '';
+  const key = i.chg
+    ? (hasMa ? 'battery.chargingMa' : 'battery.charging')
+    : (hasMa ? 'battery.levelMa' : 'battery.level');
+  const txt = t(key, { pct, v: (i.mv / 1000).toFixed(2), ma });
   box.title = `${t('settings.battery')}: ${txt}`;
   $('#sum-power').textContent = `${i.chg ? '⚡ ' : ''}${pct}%`;
   $('#battery-line').textContent = txt;
