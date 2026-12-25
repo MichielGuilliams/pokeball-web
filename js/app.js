@@ -1,15 +1,15 @@
-import { PokeballBLE } from './pokeball-ble.js?v=fbf6bef0';
-import { VoiceRecorder, playPcm } from './recorder.js?v=fbf6bef0';
-import { t, tErr, gameName, gameDesc, getLang, setLang, applyStatic } from './i18n.js?v=fbf6bef0';
-import { Pokedex } from './pokedex.js?v=fbf6bef0';
-import { allSpecies } from './pokedex-brain.js?v=fbf6bef0';
-import { matchGame } from './voice-games.js?v=fbf6bef0';
-import { setVoiceFx, VOICE_FX_DEFAULTS, VOICE_PRESETS, presetOf } from './pokedex-speech.js?v=fbf6bef0';
-import { FlightGame } from './flight.js?v=fbf6bef0';
-import { RunnerGame } from './runner.js?v=fbf6bef0';
-import { AlarmTab } from './alarm.js?v=fbf6bef0';
-import { chosenPokemon, openPicker, pokemonList, pokemonPic } from './who.js?v=fbf6bef0';
-import { openGameHelp } from './game-help.js?v=fbf6bef0';
+import { PokeballBLE } from './pokeball-ble.js?v=1b4af9e5';
+import { VoiceRecorder, playPcm } from './recorder.js?v=1b4af9e5';
+import { t, tErr, gameName, gameDesc, getLang, setLang, applyStatic } from './i18n.js?v=1b4af9e5';
+import { Pokedex } from './pokedex.js?v=1b4af9e5';
+import { allSpecies } from './pokedex-brain.js?v=1b4af9e5';
+import { matchGame } from './voice-games.js?v=1b4af9e5';
+import { setVoiceFx, VOICE_FX_DEFAULTS, VOICE_PRESETS, presetOf } from './pokedex-speech.js?v=1b4af9e5';
+import { FlightGame } from './flight.js?v=1b4af9e5';
+import { RunnerGame } from './runner.js?v=1b4af9e5';
+import { AlarmTab } from './alarm.js?v=1b4af9e5';
+import { chosenPokemon, openPicker, pokemonList, pokemonPic } from './who.js?v=1b4af9e5';
+import { openGameHelp } from './game-help.js?v=1b4af9e5';
 
 const $ = (s) => document.querySelector(s);
 const ble = new PokeballBLE();
@@ -188,7 +188,7 @@ function handleMessage(m) {
       if (state.games.every(Boolean)) renderGames();
       break;
     case 'players':
-      if (!state.playersDirty) state.players = new Array(m.count);
+      if (!state.playersDirty) state.players = new Array(m.count).fill(null);
       if (m.count === 0 && !state.playersDirty) renderPlayers();
       break;
     case 'player':
@@ -981,7 +981,8 @@ $('#btn-who-stop').addEventListener('click', () => who.run?.abort.abort());
 
 // ------------------------------------------------------------ leaderboard
 
-const tabLabel = (n) => (n === 0 ? t('scores.noNames') : n === 1 ? t('scores.onePlayer') : t('scores.players', { n }));
+const tabLabel = (n) => (n === 0 ? t('scores.noNames') : n === 1 ? t('scores.onePlayer')
+  : t('scores.players', { n: n >= 8 && (state.info?.maxPlayers ?? 8) > 8 ? '8+' : n }));
 const scoreGameName = (id) => gameName(state.games.find((g) => g?.id === id) || { id, name: { shake_it: 'Shake It!', jump_challenge: 'Jump Challenge', ball_says: 'Ball Says', flight: 'Sky Pilot', runner: 'Trainer Run' }[id] || 'Pass To...' });
 const hasFlightScores = () => !!state.info && cmpVersion(state.info.fw, '0.7.16') >= 0;
 const hasAlarm = () => !!state.info && cmpVersion(state.info.fw, '0.7.42') >= 0;
@@ -1076,9 +1077,10 @@ function renderScores() {
     rows = rows.filter((s) => s.level === tab);
   }
   if (game === 'pass_to') {
-    const playing = state.players.filter((p) => p?.active).length;
-    const fallback = playing === 1 ? 2 : playing;
-    const counts = [...new Set([...rows.map((s) => s.players), ...(playing === 1 ? [] : [playing])])].sort((a, b) => a - b);
+    const rawPlaying = state.players.filter((p) => p?.active).length;
+    const playing = Math.min(rawPlaying, 8);
+    const fallback = rawPlaying === 1 ? 2 : playing;
+    const counts = [...new Set([...rows.map((s) => s.players), ...(rawPlaying === 1 ? [] : [playing])])].sort((a, b) => a - b);
     if (!counts.length) counts.push(2);
     let tab = state.scoreTab ?? fallback;
     if (!counts.includes(tab)) tab = counts.includes(fallback) ? fallback : counts[0];
@@ -1185,9 +1187,36 @@ function renderPlayersBar() {
 
 // Saved on the ball at once (the other player changes wait for "Save to ball").
 // Not saved players are unknown there: theirs is sent after saving.
-async function sendActive() {
+// Chunked to stay well under the 512-byte BLE command limit (firmware 0.7.64+).
+const canChunkPlayers = () => !!state.info && cmpVersion(state.info.fw, '0.7.64') >= 0;
+
+async function sendActive(ids = state.players.filter((p) => p.active).map((p) => p.id)) {
   if (!canChoosePlayers()) return;
-  await ble.command({ cmd: 'set_active', ids: state.players.filter((p) => p.active).map((p) => p.id) });
+  const CHUNK = 24;
+  if (!canChunkPlayers() || ids.length <= CHUNK) {
+    await ble.command({ cmd: 'set_active', ids });
+    return;
+  }
+  for (let i = 0; i < ids.length; i += CHUNK) {
+    const cmd = { cmd: 'set_active', ids: ids.slice(i, i + CHUNK) };
+    if (i > 0) cmd.append = true;
+    if (i + CHUNK < ids.length) cmd.more = true;
+    await ble.command(cmd);
+  }
+}
+
+async function sendPlayersList(players) {
+  const CHUNK = 5;
+  if (!canChunkPlayers() || players.length <= CHUNK) {
+    await ble.command({ cmd: 'set_players', players });
+    return;
+  }
+  for (let i = 0; i < players.length; i += CHUNK) {
+    const cmd = { cmd: 'set_players', players: players.slice(i, i + CHUNK) };
+    if (i > 0) cmd.append = true;
+    if (i + CHUNK < players.length) cmd.more = true;
+    await ble.command(cmd);
+  }
 }
 
 function setPlaying(change) {
@@ -1295,8 +1324,8 @@ $('#btn-save-players').addEventListener('click', () => safe(async () => {
     // Remember the ticks: the ball's answer to set_players has its own list,
     // where new players always play
     const ids = state.players.filter((p) => p.active).map((p) => p.id);
-    await ble.command({ cmd: 'set_players', players });
-    if (canChoosePlayers()) await ble.command({ cmd: 'set_active', ids });
+    await sendPlayersList(players);
+    if (canChoosePlayers()) await sendActive(ids);
     for (const p of state.players) {
       if (!p.pcm || !p.name.trim()) continue;
       btn.textContent = t('players.uploading', { name: p.name });

@@ -249,7 +249,7 @@ function saveSilence(state, shipped) {
 export async function _silenceAll() {
   const asr = await loadListener();
   const { Tensor } = await import(LIB_TRANSFORMERS);
-  const names = await (await import('./pokedex-brain.js?v=fbf6bef0')).writtenNames();
+  const names = await (await import('./pokedex-brain.js?v=1b4af9e5')).writtenNames();
   if (!nameIndex) nameIndex = { ...(await buildNameIndex(asr, names)), key: names.length + ':0' };
   const quiet = decoderState(asr, Tensor, new Float32Array(16000));
   const walk = async (node) => {
@@ -468,7 +468,7 @@ function pageImports() {
 function piperWorker() {
   if (!worker) {
     // The same "isolate" switch as the page, so the worker may use all cores too
-    const url = new URL('./piper-worker.js?v=fbf6bef0', import.meta.url);
+    const url = new URL('./piper-worker.js?v=1b4af9e5', import.meta.url);
     if (self.crossOriginIsolated) url.search = (url.search ? url.search + '&' : '?') + 'isolate';
     worker = new Worker(url, { type: 'module' });
     worker.onmessage = (e) => {
