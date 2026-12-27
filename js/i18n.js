@@ -348,7 +348,7 @@ const STRINGS = {
     'who.recording': 'Recording names: {n} of {total} (only once). You can play already, keep this page open.',
     'who.failed': 'These names could not be recorded: {list}. Press Play to try again.',
     'who.noSd': 'This game keeps the names on the SD card of the ball, and there is none.',
-    'st.throw': 'Throw or roll the ball!', 'st.recall': 'Back in the ball', 'st.nonames': 'Waiting for the first name…',
+    'st.throw': 'Throw or roll the ball!', 'st.recall': 'Back in the ball', 'st.nonames': 'Waiting for the first name…', 'st.allout': 'All Pokémon are already out! Call one back first.',
 
     'pokedex.title': 'Pokédex',
     'pokedex.hint': 'Start the Pokédex, then hold the ball\'s button and say the name of a Pokémon, like "Pikachu". Double tap the button to stop. Keep this page open: it listens and gives the ball its voice. Answers saved on the ball (see ⚙ Pokémon list) play at once.',
@@ -669,7 +669,7 @@ const STRINGS = {
     'who.recording': 'Namen opnemen: {n} van {total} (eenmalig). Je kan intussen al spelen, laat deze pagina wel open.',
     'who.failed': 'Deze namen zijn niet gelukt: {list}. Druk op Spelen om het opnieuw te proberen.',
     'who.noSd': 'Dit spel heeft een SD-kaart in de bal nodig om de namen op te slaan.',
-    'st.throw': 'Gooi of rol de bal!', 'st.recall': 'Terug in de bal', 'st.nonames': 'Wachten op de eerste naam…',
+    'st.throw': 'Gooi of rol de bal!', 'st.recall': 'Terug in de bal', 'st.nonames': 'Wachten op de eerste naam…', 'st.allout': 'Alle Pokémon zijn al buiten! Roep er eerst eentje terug.',
 
     'music.title': 'Muziek',
     'music.hint': 'Liedjes op de SD-kaart. Op de bal: kort drukken = volgende, dubbel = vorige, ingedrukt houden = stoppen.',

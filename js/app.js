@@ -1,15 +1,15 @@
-import { PokeballBLE } from './pokeball-ble.js?v=22cbf2a3';
-import { VoiceRecorder, playPcm } from './recorder.js?v=22cbf2a3';
-import { t, tErr, gameName, gameDesc, getLang, setLang, applyStatic } from './i18n.js?v=22cbf2a3';
-import { Pokedex } from './pokedex.js?v=22cbf2a3';
-import { allSpecies } from './pokedex-brain.js?v=22cbf2a3';
-import { matchGame } from './voice-games.js?v=22cbf2a3';
-import { setVoiceFx, VOICE_FX_DEFAULTS, VOICE_PRESETS, presetOf } from './pokedex-speech.js?v=22cbf2a3';
-import { FlightGame } from './flight.js?v=22cbf2a3';
-import { RunnerGame } from './runner.js?v=22cbf2a3';
-import { AlarmTab } from './alarm.js?v=22cbf2a3';
-import { chosenPokemon, openPicker, pokemonList, pokemonPic } from './who.js?v=22cbf2a3';
-import { openGameHelp } from './game-help.js?v=22cbf2a3';
+import { PokeballBLE } from './pokeball-ble.js?v=dc5f1053';
+import { VoiceRecorder, playPcm } from './recorder.js?v=dc5f1053';
+import { t, tErr, gameName, gameDesc, getLang, setLang, applyStatic } from './i18n.js?v=dc5f1053';
+import { Pokedex } from './pokedex.js?v=dc5f1053';
+import { allSpecies } from './pokedex-brain.js?v=dc5f1053';
+import { matchGame } from './voice-games.js?v=dc5f1053';
+import { setVoiceFx, VOICE_FX_DEFAULTS, VOICE_PRESETS, presetOf } from './pokedex-speech.js?v=dc5f1053';
+import { FlightGame } from './flight.js?v=dc5f1053';
+import { RunnerGame } from './runner.js?v=dc5f1053';
+import { AlarmTab } from './alarm.js?v=dc5f1053';
+import { chosenPokemon, openPicker, pokemonList, pokemonPic } from './who.js?v=dc5f1053';
+import { openGameHelp } from './game-help.js?v=dc5f1053';
 
 const $ = (s) => document.querySelector(s);
 const ble = new PokeballBLE();
@@ -990,6 +990,7 @@ function whoMessage(m) {
     return;
   }
   if (m.msg === 'call') {
+    who.msg = '';
     who.out.push({ uid: ++whoUid, slug: m.name });
     while (who.out.length > WHO_MAX_OUT) {
       const oldest = who.out.shift();
@@ -997,6 +998,7 @@ function whoMessage(m) {
       evictWhoCard(oldest.uid);
     }
   } else if (m.msg === 'recall') {
+    who.msg = '';
     if (who.out.length > 0) {
       let idx = -1;
       if (who.selectedUid != null) {
@@ -1012,7 +1014,10 @@ function whoMessage(m) {
       const [removed] = who.out.splice(idx, 1);
       evictWhoCard(removed.uid);
     }
+  } else if (m.msg === 'allout') {
+    who.msg = t('st.allout');
   } else if (m.msg === 'started') {
+    who.msg = '';
     clearWhoOut();
   }
   if (m.msg === 'call' && !who.list) pokemonList().then((l) => { who.list = l; renderWho(); renderNowPlaying(); }).catch(() => {});
