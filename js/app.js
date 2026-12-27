@@ -1,15 +1,15 @@
-import { PokeballBLE } from './pokeball-ble.js?v=1b4af9e5';
-import { VoiceRecorder, playPcm } from './recorder.js?v=1b4af9e5';
-import { t, tErr, gameName, gameDesc, getLang, setLang, applyStatic } from './i18n.js?v=1b4af9e5';
-import { Pokedex } from './pokedex.js?v=1b4af9e5';
-import { allSpecies } from './pokedex-brain.js?v=1b4af9e5';
-import { matchGame } from './voice-games.js?v=1b4af9e5';
-import { setVoiceFx, VOICE_FX_DEFAULTS, VOICE_PRESETS, presetOf } from './pokedex-speech.js?v=1b4af9e5';
-import { FlightGame } from './flight.js?v=1b4af9e5';
-import { RunnerGame } from './runner.js?v=1b4af9e5';
-import { AlarmTab } from './alarm.js?v=1b4af9e5';
-import { chosenPokemon, openPicker, pokemonList, pokemonPic } from './who.js?v=1b4af9e5';
-import { openGameHelp } from './game-help.js?v=1b4af9e5';
+import { PokeballBLE } from './pokeball-ble.js?v=ac6d0c05';
+import { VoiceRecorder, playPcm } from './recorder.js?v=ac6d0c05';
+import { t, tErr, gameName, gameDesc, getLang, setLang, applyStatic } from './i18n.js?v=ac6d0c05';
+import { Pokedex } from './pokedex.js?v=ac6d0c05';
+import { allSpecies } from './pokedex-brain.js?v=ac6d0c05';
+import { matchGame } from './voice-games.js?v=ac6d0c05';
+import { setVoiceFx, VOICE_FX_DEFAULTS, VOICE_PRESETS, presetOf } from './pokedex-speech.js?v=ac6d0c05';
+import { FlightGame } from './flight.js?v=ac6d0c05';
+import { RunnerGame } from './runner.js?v=ac6d0c05';
+import { AlarmTab } from './alarm.js?v=ac6d0c05';
+import { chosenPokemon, openPicker, pokemonList, pokemonPic } from './who.js?v=ac6d0c05';
+import { openGameHelp } from './game-help.js?v=ac6d0c05';
 
 const $ = (s) => document.querySelector(s);
 const ble = new PokeballBLE();
@@ -130,7 +130,7 @@ ble.addEventListener('disconnected', () => {
   lowBatteryShown = false;
   renderLock();
   who.run?.abort.abort();
-  who.out = null;
+  clearWhoOut();
   alarm.lost();
   closeFlight();
   closeRunner();
@@ -875,10 +875,42 @@ function webBoard(game) {
 // ------------------------------------------------------------ Who comes out?
 
 // The ball calls a random Pokémon of the chosen list when it is thrown or
-// rolled. Names it cannot say yet are recorded while the game already runs.
+// rolled (up to 10 out at once). Names it cannot say yet are recorded while
+// the game already runs.
 const WHO = 'who_comes_out';
-const who = { run: null, list: null, out: null, msg: '' };   // run: { abort, done, total, pct }
+const WHO_MAX_OUT = 10;
+let whoUid = 0;
+const who = { run: null, list: null, out: [], msg: '' };   // out: [{ uid, slug }], run: { abort, done, total, pct }
 const whoName = (slug) => who.list?.find((p) => p.slug === slug)?.name || slug;
+
+function clearWhoOut() {
+  who.out = [];
+  const grid = $('#who-grid');
+  if (grid) grid.replaceChildren();
+}
+
+function evictWhoCard(uid) {
+  const card = $(`#who-grid .who-card[data-uid="${uid}"]`);
+  if (!card) return;
+  card.classList.remove('out', 'latest');
+  card.classList.add('back');
+  let gone = false;
+  const finish = () => {
+    if (gone) return;
+    gone = true;
+    card.remove();
+    updateWhoStageLayout();
+  };
+  const img = card.querySelector('img');
+  if (img) img.addEventListener('animationend', finish, { once: true });
+  setTimeout(finish, 800);
+}
+
+function updateWhoStageLayout() {
+  const n = who.out.length;
+  const stage = $('#who-stage');
+  if (stage) stage.dataset.count = n === 0 ? '0' : n === 1 ? '1' : n <= 4 ? 'few' : 'many';
+}
 
 const pickWho = () => openPicker({ onStart: () => safe(startWho), onClose: renderGames });
 
@@ -888,7 +920,7 @@ async function startWho() {
   before?.abort.abort();
   const run = who.run = { abort: new AbortController(), done: 0, total: 0, pct: null };
   who.msg = '';
-  who.out = null;
+  clearWhoOut();
   renderWho();
   try {
     await before?.ended;
@@ -940,33 +972,62 @@ async function recordWho(run) {
 function whoMessage(m) {
   if (m.game !== WHO) {
     if (m.msg === 'started' || m.msg === 'stopped') {
-      who.out = null;
+      clearWhoOut();
       if (who.run?.started) who.run.abort.abort();
     }
     renderWho();
     return;
   }
-  if (m.msg === 'call') who.out = m.name;
-  else if (m.msg === 'recall' || m.msg === 'started') who.out = null;
+  if (m.msg === 'call') {
+    who.out.push({ uid: ++whoUid, slug: m.name });
+    while (who.out.length > WHO_MAX_OUT) {
+      const oldest = who.out.shift();
+      evictWhoCard(oldest.uid);
+    }
+  } else if (m.msg === 'recall') {
+    if (who.out.length > 0) {
+      const last = who.out.pop();
+      evictWhoCard(last.uid);
+    }
+  } else if (m.msg === 'started') {
+    clearWhoOut();
+  }
   if (m.msg === 'call' && !who.list) pokemonList().then((l) => { who.list = l; renderWho(); renderNowPlaying(); }).catch(() => {});
-  // Every call pops out again, also the same Pokémon twice
-  if (m.msg === 'call') $('#who-pic').dataset.slug = '';
   renderWho();
 }
 
 function renderWho() {
-  const pic = $('#who-pic');
-  const p = who.out && who.list?.find((x) => x.slug === who.out);
-  if (p && pic.dataset.slug !== p.slug) {
-    pic.dataset.slug = p.slug;
-    pic.replaceChildren(pokemonPic(p.id, p.name));
-    pic.className = 'who-pic out';
-  } else if (!who.out && pic.dataset.slug) {
-    pic.dataset.slug = '';
-    pic.className = 'who-pic back';     // shrinks away in a red glow
+  const grid = $('#who-grid');
+  const latestUid = who.out.length ? who.out[who.out.length - 1].uid : null;
+  for (const item of who.out) {
+    let card = grid.querySelector(`.who-card[data-uid="${item.uid}"]`);
+    const p = who.list?.find((x) => x.slug === item.slug);
+    if (!card) {
+      card = document.createElement('div');
+      card.className = 'who-card out';
+      card.dataset.uid = String(item.uid);
+      const pic = document.createElement('div');
+      pic.className = 'who-pic';
+      if (p) pic.appendChild(pokemonPic(p.id, p.name));
+      const label = document.createElement('div');
+      label.className = 'who-card-name';
+      label.textContent = p ? p.name : whoName(item.slug);
+      card.append(pic, label);
+      grid.appendChild(card);
+    } else if (p && !card.querySelector('img')) {
+      card.querySelector('.who-pic').replaceChildren(pokemonPic(p.id, p.name));
+      card.querySelector('.who-card-name').textContent = p.name;
+    }
+    card.classList.toggle('latest', item.uid === latestUid);
   }
-  $('#who-name').textContent = who.out ? whoName(who.out) : '';
-  $('#btn-who-recall').disabled = state.current !== WHO || !who.out;
+  updateWhoStageLayout();
+  const pill = $('#who-out-count');
+  pill.hidden = who.out.length === 0;
+  if (who.out.length > 0) pill.textContent = t('who.outCount', { n: who.out.length, max: WHO_MAX_OUT });
+  const recallBtn = $('#btn-who-recall');
+  const last = who.out.length ? who.out[who.out.length - 1] : null;
+  recallBtn.disabled = state.current !== WHO || !last;
+  recallBtn.textContent = last ? t('who.recallName', { name: whoName(last.slug) }) : t('who.recall');
   const r = who.run;
   $('#btn-who-stop').hidden = !r;
   $('#who-status').textContent = r && r.pct != null ? t('pokedex.s.loadingVoice', { pct: Math.round(r.pct) })
