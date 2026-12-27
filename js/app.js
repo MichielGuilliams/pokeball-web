@@ -1,15 +1,15 @@
-import { PokeballBLE } from './pokeball-ble.js?v=ac6d0c05';
-import { VoiceRecorder, playPcm } from './recorder.js?v=ac6d0c05';
-import { t, tErr, gameName, gameDesc, getLang, setLang, applyStatic } from './i18n.js?v=ac6d0c05';
-import { Pokedex } from './pokedex.js?v=ac6d0c05';
-import { allSpecies } from './pokedex-brain.js?v=ac6d0c05';
-import { matchGame } from './voice-games.js?v=ac6d0c05';
-import { setVoiceFx, VOICE_FX_DEFAULTS, VOICE_PRESETS, presetOf } from './pokedex-speech.js?v=ac6d0c05';
-import { FlightGame } from './flight.js?v=ac6d0c05';
-import { RunnerGame } from './runner.js?v=ac6d0c05';
-import { AlarmTab } from './alarm.js?v=ac6d0c05';
-import { chosenPokemon, openPicker, pokemonList, pokemonPic } from './who.js?v=ac6d0c05';
-import { openGameHelp } from './game-help.js?v=ac6d0c05';
+import { PokeballBLE } from './pokeball-ble.js?v=22cbf2a3';
+import { VoiceRecorder, playPcm } from './recorder.js?v=22cbf2a3';
+import { t, tErr, gameName, gameDesc, getLang, setLang, applyStatic } from './i18n.js?v=22cbf2a3';
+import { Pokedex } from './pokedex.js?v=22cbf2a3';
+import { allSpecies } from './pokedex-brain.js?v=22cbf2a3';
+import { matchGame } from './voice-games.js?v=22cbf2a3';
+import { setVoiceFx, VOICE_FX_DEFAULTS, VOICE_PRESETS, presetOf } from './pokedex-speech.js?v=22cbf2a3';
+import { FlightGame } from './flight.js?v=22cbf2a3';
+import { RunnerGame } from './runner.js?v=22cbf2a3';
+import { AlarmTab } from './alarm.js?v=22cbf2a3';
+import { chosenPokemon, openPicker, pokemonList, pokemonPic } from './who.js?v=22cbf2a3';
+import { openGameHelp } from './game-help.js?v=22cbf2a3';
 
 const $ = (s) => document.querySelector(s);
 const ble = new PokeballBLE();
@@ -875,24 +875,35 @@ function webBoard(game) {
 // ------------------------------------------------------------ Who comes out?
 
 // The ball calls a random Pokémon of the chosen list when it is thrown or
-// rolled (up to 10 out at once). Names it cannot say yet are recorded while
+// rolled (up to 100 out at once). Names it cannot say yet are recorded while
 // the game already runs.
 const WHO = 'who_comes_out';
-const WHO_MAX_OUT = 10;
+const WHO_MAX_OUT = 100;
 let whoUid = 0;
-const who = { run: null, list: null, out: [], msg: '' };   // out: [{ uid, slug }], run: { abort, done, total, pct }
+const who = { run: null, list: null, out: [], selectedUid: null, msg: '' };   // out: [{ uid, slug }], run: { abort, done, total, pct }
 const whoName = (slug) => who.list?.find((p) => p.slug === slug)?.name || slug;
+const canSelectWho = () => !!state.info && cmpVersion(state.info.fw, '0.7.66') >= 0;
 
 function clearWhoOut() {
   who.out = [];
+  who.selectedUid = null;
   const grid = $('#who-grid');
   if (grid) grid.replaceChildren();
+}
+
+function selectWhoCard(uid) {
+  who.selectedUid = who.selectedUid === uid ? null : uid;
+  const item = who.selectedUid != null ? who.out.find((x) => x.uid === who.selectedUid) : null;
+  renderWho();
+  if (ble.connected && state.current === WHO && canSelectWho()) {
+    safe(() => ble.command({ cmd: 'who_select', name: item ? item.slug : '' }));
+  }
 }
 
 function evictWhoCard(uid) {
   const card = $(`#who-grid .who-card[data-uid="${uid}"]`);
   if (!card) return;
-  card.classList.remove('out', 'latest');
+  card.classList.remove('out', 'latest', 'selected');
   card.classList.add('back');
   let gone = false;
   const finish = () => {
@@ -909,7 +920,7 @@ function evictWhoCard(uid) {
 function updateWhoStageLayout() {
   const n = who.out.length;
   const stage = $('#who-stage');
-  if (stage) stage.dataset.count = n === 0 ? '0' : n === 1 ? '1' : n <= 4 ? 'few' : 'many';
+  if (stage) stage.dataset.count = n === 0 ? '0' : n === 1 ? '1' : n <= 4 ? 'few' : n <= 16 ? 'many' : 'crowd';
 }
 
 const pickWho = () => openPicker({ onStart: () => safe(startWho), onClose: renderGames });
@@ -982,12 +993,24 @@ function whoMessage(m) {
     who.out.push({ uid: ++whoUid, slug: m.name });
     while (who.out.length > WHO_MAX_OUT) {
       const oldest = who.out.shift();
+      if (oldest.uid === who.selectedUid) who.selectedUid = null;
       evictWhoCard(oldest.uid);
     }
   } else if (m.msg === 'recall') {
     if (who.out.length > 0) {
-      const last = who.out.pop();
-      evictWhoCard(last.uid);
+      let idx = -1;
+      if (who.selectedUid != null) {
+        idx = who.out.findIndex((x) => x.uid === who.selectedUid);
+        who.selectedUid = null;
+      }
+      if (idx < 0 && m.name) {
+        for (let i = who.out.length - 1; i >= 0; i--) {
+          if (who.out[i].slug === m.name) { idx = i; break; }
+        }
+      }
+      if (idx < 0) idx = who.out.length - 1;
+      const [removed] = who.out.splice(idx, 1);
+      evictWhoCard(removed.uid);
     }
   } else if (m.msg === 'started') {
     clearWhoOut();
@@ -999,13 +1022,17 @@ function whoMessage(m) {
 function renderWho() {
   const grid = $('#who-grid');
   const latestUid = who.out.length ? who.out[who.out.length - 1].uid : null;
+  const hasSelected = who.selectedUid != null && who.out.some((x) => x.uid === who.selectedUid);
+  if (!hasSelected) who.selectedUid = null;
   for (const item of who.out) {
     let card = grid.querySelector(`.who-card[data-uid="${item.uid}"]`);
     const p = who.list?.find((x) => x.slug === item.slug);
     if (!card) {
-      card = document.createElement('div');
+      card = document.createElement('button');
+      card.type = 'button';
       card.className = 'who-card out';
       card.dataset.uid = String(item.uid);
+      card.addEventListener('click', () => selectWhoCard(item.uid));
       const pic = document.createElement('div');
       pic.className = 'who-pic';
       if (p) pic.appendChild(pokemonPic(p.id, p.name));
@@ -1018,16 +1045,21 @@ function renderWho() {
       card.querySelector('.who-pic').replaceChildren(pokemonPic(p.id, p.name));
       card.querySelector('.who-card-name').textContent = p.name;
     }
-    card.classList.toggle('latest', item.uid === latestUid);
+    const sel = item.uid === who.selectedUid;
+    card.classList.toggle('selected', sel);
+    card.classList.toggle('latest', !who.selectedUid && item.uid === latestUid);
+    card.setAttribute('aria-pressed', String(sel));
   }
   updateWhoStageLayout();
   const pill = $('#who-out-count');
   pill.hidden = who.out.length === 0;
   if (who.out.length > 0) pill.textContent = t('who.outCount', { n: who.out.length, max: WHO_MAX_OUT });
   const recallBtn = $('#btn-who-recall');
-  const last = who.out.length ? who.out[who.out.length - 1] : null;
-  recallBtn.disabled = state.current !== WHO || !last;
-  recallBtn.textContent = last ? t('who.recallName', { name: whoName(last.slug) }) : t('who.recall');
+  const nextOut = who.selectedUid != null
+    ? who.out.find((x) => x.uid === who.selectedUid)
+    : (who.out.length ? who.out[who.out.length - 1] : null);
+  recallBtn.disabled = state.current !== WHO || !nextOut;
+  recallBtn.textContent = nextOut ? t('who.recallName', { name: whoName(nextOut.slug) }) : t('who.recall');
   const r = who.run;
   $('#btn-who-stop').hidden = !r;
   $('#who-status').textContent = r && r.pct != null ? t('pokedex.s.loadingVoice', { pct: Math.round(r.pct) })

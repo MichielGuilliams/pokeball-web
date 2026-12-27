@@ -551,7 +551,7 @@ footer { text-align: center; color: var(--muted); font-size: .85rem; padding: 8p
   background: var(--red); color: #fff; font-weight: 800; line-height: 24px; text-align: center; font-size: .9rem; }
 .who-foot { display: flex; align-items: center; gap: 8px; padding: 10px 14px calc(10px + env(safe-area-inset-bottom)); background: var(--card); border-top: 1px solid var(--line); }
 .who-count { flex: 1; }
-/* Pokémon currently out (up to 10 at once) */
+/* Pokémon currently out (up to 100 at once) */
 .who-title-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .who-title-row h2 { margin: 0; }
 .who-out-pill {
@@ -563,28 +563,44 @@ footer { text-align: center; color: var(--muted); font-size: .85rem; padding: 8p
 .who-stage { display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 220px; padding: 10px 0; }
 .who-stage[data-count="0"] { min-height: 110px; }
 .who-grid { width: 100%; display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; }
-.who-stage[data-count="many"] .who-grid {
-  display: grid; grid-template-columns: repeat(auto-fit, minmax(112px, 1fr)); gap: 10px;
+.who-stage[data-count="many"] .who-grid,
+.who-stage[data-count="crowd"] .who-grid {
+  display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px;
 }
 .who-card {
+  position: relative;
   display: flex; flex-direction: column; align-items: center; gap: 4px;
   padding: 10px 8px 8px; border-radius: 14px;
   background: color-mix(in srgb, var(--bg) 70%, transparent);
   border: 1.5px solid var(--line);
+  color: var(--ink); font: inherit; cursor: pointer;
   width: min(155px, 42vw);
-  transition: border-color .2s ease, box-shadow .2s ease, opacity .35s ease, transform .35s ease;
+  transition: border-color .2s ease, box-shadow .2s ease, background .2s ease, opacity .35s ease, transform .2s ease;
 }
+.who-card:hover:not(.back) { border-color: color-mix(in srgb, var(--red) 55%, var(--line)); transform: translateY(-1px); }
 .who-stage[data-count="1"] .who-card {
   width: min(230px, 64vw); padding: 14px 12px 12px;
 }
 .who-stage[data-count="many"] .who-card { width: auto; min-width: 0; padding: 8px 6px 7px; }
+.who-stage[data-count="crowd"] .who-card { width: auto; min-width: 0; padding: 6px 4px 5px; border-radius: 11px; }
 .who-card.latest {
   border-color: #00c8be;
   box-shadow: 0 0 0 2px color-mix(in srgb, #00c8be 24%, transparent);
 }
+.who-card.selected {
+  border-color: var(--red);
+  background: color-mix(in srgb, var(--red) 12%, var(--bg));
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--red) 32%, transparent);
+}
+.who-card.selected::after {
+  content: "↩"; position: absolute; top: 4px; right: 4px; width: 22px; height: 22px; border-radius: 50%;
+  background: var(--red); color: #fff; font-weight: 800; line-height: 22px; text-align: center; font-size: .78rem;
+}
+.who-stage[data-count="crowd"] .who-card.selected::after { width: 18px; height: 18px; line-height: 18px; font-size: .68rem; }
 .who-pic { width: 100%; max-width: 120px; aspect-ratio: 1; display: flex; align-items: center; justify-content: center; }
 .who-stage[data-count="1"] .who-pic { max-width: 190px; }
 .who-stage[data-count="many"] .who-pic { max-width: 96px; }
+.who-stage[data-count="crowd"] .who-pic { max-width: 78px; }
 .who-pic img { width: 100%; height: 100%; object-fit: contain; }
 .who-card-name {
   font-size: .92rem; font-weight: 800; text-align: center; line-height: 1.2;
@@ -592,6 +608,7 @@ footer { text-align: center; color: var(--muted); font-size: .85rem; padding: 8p
 }
 .who-stage[data-count="1"] .who-card-name { font-size: 1.45rem; }
 .who-stage[data-count="many"] .who-card-name { font-size: .82rem; }
+.who-stage[data-count="crowd"] .who-card-name { font-size: .74rem; }
 .who-card.out .who-pic img { animation: who-out .5s cubic-bezier(.2, 1.4, .5, 1) both; }
 .who-card.back { pointer-events: none; border-color: color-mix(in srgb, var(--red) 60%, var(--line)); }
 .who-card.back .who-pic img { animation: who-back .75s ease-in both; }
@@ -600,11 +617,15 @@ footer { text-align: center; color: var(--muted); font-size: .85rem; padding: 8p
 @keyframes who-back { 25% { filter: brightness(.6) sepia(1) saturate(9) hue-rotate(-45deg); transform: scale(1); }
   to { filter: brightness(.6) sepia(1) saturate(9) hue-rotate(-45deg); transform: scale(0); } }
 @media (max-width: 520px) {
-  .who-stage[data-count="many"] .who-grid {
-    grid-template-columns: repeat(auto-fit, minmax(88px, 1fr)); gap: 7px;
-  }
-  .who-stage[data-count="many"] .who-pic { max-width: 74px; }
-  .who-stage[data-count="many"] .who-card-name { font-size: .76rem; }
+  .who-stage[data-count="many"] .who-grid,
+  .who-stage[data-count="crowd"] .who-grid { gap: 5px; }
+  .who-stage[data-count="many"] .who-card,
+  .who-stage[data-count="crowd"] .who-card { padding: 5px 2px 4px; border-radius: 10px; }
+  .who-stage[data-count="many"] .who-pic,
+  .who-stage[data-count="crowd"] .who-pic { max-width: 52px; }
+  .who-stage[data-count="many"] .who-card-name,
+  .who-stage[data-count="crowd"] .who-card-name { font-size: .64rem; }
+  .who-card.selected::after { top: 2px; right: 2px; width: 16px; height: 16px; line-height: 16px; font-size: .62rem; }
 }
 @media (prefers-reduced-motion: reduce) { .who-card.out .who-pic img { animation: none; } .who-card.back .who-pic img { animation-duration: .01s; } }
 
