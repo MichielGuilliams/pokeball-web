@@ -1,7 +1,7 @@
 // Animated visual guide for every game: shown when tapping "?" on a game card.
 // All illustrations are original simple SVG + CSS animations (no external art).
 
-import { t } from './i18n.js?v=dc5f1053';
+import { t } from './i18n.js?v=4e50dbfc';
 
 // Reusable mini Pokéball toy centered at (0, 0) with radius r
 function ball(r = 16) {
