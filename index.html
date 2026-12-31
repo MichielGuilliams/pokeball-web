@@ -7,7 +7,7 @@
   <meta name="theme-color" content="#e3350d">
   <link rel="icon" href="icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="icon-180.png">
-  <link rel="stylesheet" href="css/style.css?v=4e50dbfc">
+  <link rel="stylesheet" href="css/style.css?v=f18cbc4a">
   <!-- The Piper voice library imports "onnxruntime-web" by name; this tells the browser where it is -->
   <script type="importmap">
     { "imports": { "onnxruntime-web": "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.18.0/dist/esm/ort.min.js" } }
@@ -132,7 +132,10 @@
     <section id="sec-who" class="card needs-conn" data-view="games">
       <div class="who-title-row">
         <h2 data-i18n="who.title">Who comes out?</h2>
-        <span id="who-out-count" class="who-out-pill" hidden></span>
+        <div class="who-title-tools">
+          <span id="who-out-count" class="who-out-pill" hidden></span>
+          <button id="btn-who-sound" type="button" class="who-sound-btn" aria-pressed="true">🔊</button>
+        </div>
       </div>
       <div id="who-stage" class="who-stage" data-count="0" aria-live="polite">
         <div id="who-grid" class="who-grid"></div>
@@ -322,6 +325,6 @@
     </li>
   </template>
 
-  <script type="module" src="js/app.js?v=4e50dbfc"></script>
+  <script type="module" src="js/app.js?v=f18cbc4a"></script>
 </body>
 </html>

@@ -554,6 +554,12 @@ footer { text-align: center; color: var(--muted); font-size: .85rem; padding: 8p
 /* Pokémon currently out (up to 100 at once) */
 .who-title-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .who-title-row h2 { margin: 0; }
+.who-title-tools { display: flex; align-items: center; gap: 8px; }
+.who-sound-btn {
+  min-width: 36px; min-height: 34px; padding: 4px 9px; border-radius: 999px; font-size: .95rem;
+  background: color-mix(in srgb, var(--bg) 70%, transparent); border: 1px solid var(--line);
+}
+.who-sound-btn[aria-pressed="false"] { opacity: .6; }
 .who-out-pill {
   font-size: .82rem; font-weight: 700; padding: 3px 10px; border-radius: 999px;
   background: color-mix(in srgb, #00c8be 18%, var(--bg));
@@ -639,35 +645,35 @@ body.who-photo-open { overflow: hidden; }
 }
 .who-photo-fs[hidden] { display: none; }
 
-/* Sunny meadow backdrop */
+/* Sunny meadow backdrop (compact sky, tall meadow so Pokémon fill the screen) */
 .wp-sky { position: absolute; inset: 0; pointer-events: none; overflow: hidden;
-  background: linear-gradient(180deg, #3b9eff 0%, #7ecbff 48%, #c7ecff 64%, #7ed46c 64%, #4ea843 100%); }
+  background: linear-gradient(180deg, #3b9eff 0%, #86d0ff 22%, #cceeff 32%, #7ed46c 32%, #4ea843 100%); }
 .wp-sun {
-  position: absolute; top: 8%; right: 11%; width: min(110px, 16vmin); height: min(110px, 16vmin); border-radius: 50%;
+  position: absolute; top: 3%; right: 10%; width: min(86px, 13vmin); height: min(86px, 13vmin); border-radius: 50%;
   background: radial-gradient(circle, #fffde0 0%, #fff18f 45%, rgb(255 240 130 / 0) 75%);
   opacity: .92;
 }
 .wp-cloud {
   position: absolute; border-radius: 999px; background: rgb(255 255 255 / .72); filter: blur(1px);
 }
-.wp-cloud-1 { top: 12%; left: 10%; width: min(180px, 28vw); height: min(44px, 6.5vh); }
-.wp-cloud-2 { top: 19%; right: 24%; width: min(140px, 22vw); height: min(34px, 5vh); opacity: .62; }
+.wp-cloud-1 { top: 6%; left: 10%; width: min(160px, 24vw); height: min(32px, 5vh); }
+.wp-cloud-2 { top: 11%; right: 24%; width: min(125px, 18vw); height: min(26px, 4vh); opacity: .62; }
 .wp-hills {
-  position: absolute; left: -10%; right: -10%; bottom: 33%; height: 22%;
+  position: absolute; left: -10%; right: -10%; bottom: 62%; height: 15%;
   border-radius: 50% 50% 0 0 / 100% 100% 0 0;
   background: linear-gradient(180deg, #6dc95f 0%, #52b047 100%);
-  box-shadow: 24vw 3vh 0 0 #5cbb50, -24vw 4vh 0 0 #58b84c;
+  box-shadow: 24vw 2vh 0 0 #5cbb50, -24vw 2.5vh 0 0 #58b84c;
 }
 .wp-meadow {
-  position: absolute; left: 0; right: 0; bottom: 0; height: 46%;
+  position: absolute; left: 0; right: 0; bottom: 0; height: 70%;
   background:
-    radial-gradient(ellipse 90% 45% at 50% 10%, rgb(186 245 130 / .42), transparent 70%),
+    radial-gradient(ellipse 90% 35% at 50% 8%, rgb(186 245 130 / .38), transparent 68%),
     linear-gradient(180deg, #6cc85a 0%, #48a13f 55%, #378732 100%);
 }
 @media (orientation: portrait) {
-  .wp-sky { background: linear-gradient(180deg, #3b9eff 0%, #7ecbff 42%, #c7ecff 54%, #7ed46c 54%, #4ea843 100%); }
-  .wp-hills { bottom: 44%; height: 15%; }
-  .wp-meadow { height: 53%; }
+  .wp-sky { background: linear-gradient(180deg, #3b9eff 0%, #86d0ff 18%, #cceeff 27%, #7ed46c 27%, #4ea843 100%); }
+  .wp-hills { bottom: 67%; height: 11%; }
+  .wp-meadow { height: 74%; }
 }
 
 /* Floating top HUD */

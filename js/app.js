@@ -1,16 +1,17 @@
-import { PokeballBLE } from './pokeball-ble.js?v=4e50dbfc';
-import { VoiceRecorder, playPcm } from './recorder.js?v=4e50dbfc';
-import { t, tErr, gameName, gameDesc, getLang, setLang, applyStatic } from './i18n.js?v=4e50dbfc';
-import { Pokedex } from './pokedex.js?v=4e50dbfc';
-import { allSpecies } from './pokedex-brain.js?v=4e50dbfc';
-import { matchGame } from './voice-games.js?v=4e50dbfc';
-import { setVoiceFx, VOICE_FX_DEFAULTS, VOICE_PRESETS, presetOf } from './pokedex-speech.js?v=4e50dbfc';
-import { FlightGame } from './flight.js?v=4e50dbfc';
-import { RunnerGame } from './runner.js?v=4e50dbfc';
-import { AlarmTab } from './alarm.js?v=4e50dbfc';
-import { chosenPokemon, openPicker, pokemonList, pokemonPic } from './who.js?v=4e50dbfc';
-import { createWhoPhoto, loadPokemonHeights } from './who-photo.js?v=4e50dbfc';
-import { openGameHelp } from './game-help.js?v=4e50dbfc';
+import { PokeballBLE } from './pokeball-ble.js?v=f18cbc4a';
+import { VoiceRecorder, playPcm } from './recorder.js?v=f18cbc4a';
+import { t, tErr, gameName, gameDesc, getLang, setLang, applyStatic } from './i18n.js?v=f18cbc4a';
+import { Pokedex } from './pokedex.js?v=f18cbc4a';
+import { allSpecies } from './pokedex-brain.js?v=f18cbc4a';
+import { matchGame } from './voice-games.js?v=f18cbc4a';
+import { setVoiceFx, VOICE_FX_DEFAULTS, VOICE_PRESETS, presetOf } from './pokedex-speech.js?v=f18cbc4a';
+import { FlightGame } from './flight.js?v=f18cbc4a';
+import { RunnerGame } from './runner.js?v=f18cbc4a';
+import { AlarmTab } from './alarm.js?v=f18cbc4a';
+import { chosenPokemon, openPicker, pokemonList, pokemonPic } from './who.js?v=f18cbc4a';
+import { createWhoPhoto, loadPokemonHeights } from './who-photo.js?v=f18cbc4a';
+import { whoSoundOn, setWhoSound, onWhoSoundChange, unlockWhoAudio, playWhoCry, stopWhoCry } from './who-cry.js?v=f18cbc4a';
+import { openGameHelp } from './game-help.js?v=f18cbc4a';
 
 const $ = (s) => document.querySelector(s);
 const ble = new PokeballBLE();
@@ -131,6 +132,7 @@ ble.addEventListener('disconnected', () => {
   lowBatteryShown = false;
   renderLock();
   who.run?.abort.abort();
+  stopWhoCry();
   clearWhoOut();
   whoPhoto?.close();
   alarm.lost();
@@ -932,6 +934,7 @@ const pickWho = () => openPicker({ onStart: () => safe(startWho), onClose: rende
 
 async function startWho() {
   if (!state.sd || !canSaveAnswers()) throw new Error(t('who.noSd'));
+  unlockWhoAudio();
   const before = who.run;
   before?.abort.abort();
   const run = who.run = { abort: new AbortController(), done: 0, total: 0, pct: null };
@@ -988,6 +991,7 @@ async function recordWho(run) {
 function whoMessage(m) {
   if (m.game !== WHO) {
     if (m.msg === 'started' || m.msg === 'stopped') {
+      stopWhoCry();
       clearWhoOut();
       whoPhoto?.close();
       if (who.run?.started) who.run.abort.abort();
@@ -1005,6 +1009,15 @@ function whoMessage(m) {
       evictWhoCard(oldest.uid);
     }
     whoPhoto?.onCall(m.name);
+    const hit = who.list?.find((p) => p.slug === m.name);
+    if (hit) playWhoCry(hit.id, hit.slug);
+    else pokemonList().then((l) => {
+      who.list = l;
+      const found = l.find((p) => p.slug === m.name);
+      playWhoCry(found?.id || 0, m.name, 250);
+      renderWho();
+      renderNowPlaying();
+    }).catch(() => playWhoCry(0, m.name, 250));
   } else if (m.msg === 'recall') {
     who.msg = '';
     if (who.out.length > 0) {
@@ -1081,20 +1094,36 @@ function renderWho() {
     : r ? t('who.preparing') : who.msg || t('who.hint');
   $('#who-progress').hidden = !r?.total;
   if (r?.total) $('#who-progress').value = (100 * r.done) / r.total;
+  syncWhoSoundBtn();
   whoPhoto?.render();
 }
+function syncWhoSoundBtn() {
+  const b = $('#btn-who-sound');
+  if (!b) return;
+  const on = whoSoundOn();
+  b.textContent = on ? '🔊' : '🔇';
+  b.setAttribute('aria-pressed', String(on));
+  b.title = t('who.soundToggle');
+}
+onWhoSoundChange(syncWhoSoundBtn);
+syncWhoSoundBtn();
+$('#btn-who-sound').addEventListener('click', () => {
+  unlockWhoAudio();
+  setWhoSound(!whoSoundOn());
+});
 whoPhoto = createWhoPhoto({
   getState: () => ({ out: who.out, selectedUid: who.selectedUid, list: who.list, connected: ble.connected && state.current === WHO, msg: who.msg }),
   onSelect: selectWhoCard,
   onRecall: () => safe(() => ble.command({ cmd: 'button' })),
   maxOut: WHO_MAX_OUT,
 });
-$('#btn-who-recall').addEventListener('click', () => safe(() => ble.command({ cmd: 'button' })));
+$('#btn-who-recall').addEventListener('click', () => { unlockWhoAudio(); safe(() => ble.command({ cmd: 'button' })); });
 $('#btn-who-photo').addEventListener('click', () => {
+  unlockWhoAudio();
   if (!who.list) pokemonList().then((l) => { who.list = l; renderWho(); }).catch(() => {});
   whoPhoto.enter();
 });
-$('#btn-who-pick').addEventListener('click', () => safe(pickWho));
+$('#btn-who-pick').addEventListener('click', () => { unlockWhoAudio(); safe(pickWho); });
 $('#btn-who-stop').addEventListener('click', () => who.run?.abort.abort());
 
 // ------------------------------------------------------------ leaderboard

@@ -2,8 +2,9 @@
 // Arranges all active Pokémon (up to 100) in a classic group-photo scene —
 // tallest in the back, smallest in the front, scaled to their canonical
 // Pokédex heights, adapting live to both landscape and portrait screens.
-import { pokemonPic } from './who.js?v=4e50dbfc';
-import { getLang, t } from './i18n.js?v=4e50dbfc';
+import { pokemonPic } from './who.js?v=f18cbc4a';
+import { getLang, t } from './i18n.js?v=f18cbc4a';
+import { whoSoundOn, setWhoSound, onWhoSoundChange, unlockWhoAudio } from './who-cry.js?v=f18cbc4a';
 
 const HEIGHTS_URL = new URL('../data/pokemon-heights.json', import.meta.url);
 let heightsPromise = null;
@@ -91,26 +92,26 @@ function computePhotoLayout(entries, stageW, stageH) {
   // Pick the largest pxPerUnit that fits all rows vertically & horizontally cleanly.
   // Individual sprites still respect minPx, so tiny Pokémon (0.1 m) stay visible
   // without forcing giants like Wailord (14.5 m) to overflow the screen.
-  const maxAllowedH = Math.min(stageH * (n === 1 ? 0.64 : n <= 4 ? 0.56 : 0.48), stageW * 0.82);
+  const maxAllowedH = Math.min(stageH * (n === 1 ? 0.84 : n <= 4 ? 0.78 : n <= 16 ? 0.70 : 0.60), stageW * 0.84);
   const hiCap = Math.max(12, maxAllowedH / maxUnits);
   const loCap = 10;
 
-  // Target depth band on the meadow (back row bottom% -> front row bottom%)
-  const frontBottom = stageH * (portrait ? 0.05 : 0.06);
-  const maxBackBottom = stageH * (portrait ? 0.42 : 0.34);
+  // Target depth band on the tall meadow (back row bottom% -> front row bottom%)
+  const frontBottom = stageH * 0.03;
+  const maxBackBottom = stageH * (portrait ? 0.58 : 0.54);
 
   const fits = (scale) => {
     const rows = packRows(sorted, scale, stageW, overlap, minPx);
     if (rows.length === 1) {
       const tallest = Math.max(...rows[0].map((x) => x.h));
-      return frontBottom + tallest <= stageH * 0.88 && tallest <= stageW * 0.84;
+      return frontBottom + tallest <= stageH * 0.95 && tallest <= stageW * 0.84;
     }
-    const maxRows = portrait ? Math.min(12, Math.max(4, Math.ceil(n / 4))) : Math.min(7, Math.max(3, Math.ceil(n / 6)));
+    const maxRows = portrait ? Math.min(12, Math.max(4, Math.ceil(n / 4))) : Math.min(8, Math.max(3, Math.ceil(n / 6)));
     if (rows.length > maxRows) return false;
-    // Check that back row's tallest Pokémon head stays below top HUD (~12% margin)
+    // Let the back row rise close to the top HUD so the full height is used
     const backTallest = Math.max(...rows[0].map((x) => x.h));
-    const backBottom = Math.min(maxBackBottom, frontBottom + (rows.length - 1) * Math.max(24, stageH * 0.065));
-    return backBottom + backTallest <= stageH * 0.87 && backTallest <= stageW * 0.84;
+    const backBottom = Math.min(maxBackBottom, frontBottom + (rows.length - 1) * Math.max(28, stageH * 0.095));
+    return backBottom + backTallest <= stageH * 0.95 && backTallest <= stageW * 0.84;
   };
 
   let lo = loCap, best = loCap;
@@ -128,10 +129,12 @@ function computePhotoLayout(entries, stageW, stageH) {
   }
 
   const rowCount = rows.length;
-  // Perspective ground-plane vertical spread: back rows sit higher up the meadow
-  const backBottom = rowCount === 1
-    ? frontBottom + (n === 1 ? stageH * 0.04 : 0)
-    : Math.min(maxBackBottom, frontBottom + (rowCount - 1) * Math.min(stageH * 0.11, Math.max(26, (stageH * 0.34) / rowCount)));
+  // Perspective ground-plane vertical spread: back rows rise high into the meadow
+  const backTallest = Math.max(...rows[0].map((x) => Math.min(maxAllowedH, x.h * (rowCount === 1 ? 1 : 0.88))));
+  const idealBack = rowCount === 1
+    ? frontBottom + (n === 1 ? stageH * 0.03 : 0)
+    : Math.min(maxBackBottom, frontBottom + (rowCount - 1) * Math.min(stageH * 0.16, Math.max(32, (stageH * 0.52) / rowCount)));
+  const backBottom = rowCount === 1 ? idealBack : Math.max(frontBottom + 20, Math.min(idealBack, stageH * 0.95 - backTallest));
 
   const placed = [];
   for (let r = 0; r < rowCount; r++) {
@@ -208,6 +211,7 @@ export function createWhoPhoto({ getState, onSelect, onRecall, maxOut }) {
         <span class="wp-pill" hidden></span>
       </div>
       <div class="wp-hud-right">
+        <button type="button" class="wp-btn wp-sound-btn" aria-pressed="true">🔊</button>
         <button type="button" class="wp-btn wp-labels-btn" aria-pressed="false">Aa</button>
         <button type="button" class="wp-btn wp-recall-btn primary"></button>
         <button type="button" class="wp-btn wp-close-btn">✕</button>
@@ -223,6 +227,7 @@ export function createWhoPhoto({ getState, onSelect, onRecall, maxOut }) {
   const stage = overlay.querySelector('.wp-stage');
   const titleEl = overlay.querySelector('.wp-title');
   const pillEl = overlay.querySelector('.wp-pill');
+  const soundBtn = overlay.querySelector('.wp-sound-btn');
   const labelsBtn = overlay.querySelector('.wp-labels-btn');
   const recallBtn = overlay.querySelector('.wp-recall-btn');
   const closeBtn = overlay.querySelector('.wp-close-btn');
@@ -243,6 +248,20 @@ export function createWhoPhoto({ getState, onSelect, onRecall, maxOut }) {
       bannerTimer = setTimeout(() => { bannerEl.hidden = true; bannerText = ''; }, ms);
     }
   };
+
+  const syncSoundBtn = () => {
+    const on = whoSoundOn();
+    soundBtn.textContent = on ? '🔊' : '🔇';
+    soundBtn.classList.toggle('on', on);
+    soundBtn.setAttribute('aria-pressed', String(on));
+    soundBtn.title = t('who.soundToggle');
+  };
+  soundBtn.addEventListener('click', () => {
+    unlockWhoAudio();
+    setWhoSound(!whoSoundOn());
+  });
+  onWhoSoundChange(syncSoundBtn);
+  syncSoundBtn();
 
   labelsBtn.addEventListener('click', () => {
     showAllLabels = !showAllLabels;
@@ -301,6 +320,7 @@ export function createWhoPhoto({ getState, onSelect, onRecall, maxOut }) {
     closeBtn.setAttribute('aria-label', t('who.close'));
     closeBtn.title = t('who.close');
     labelsBtn.title = t('who.photoLabels');
+    syncSoundBtn();
 
     const n = out.length;
     pillEl.hidden = n === 0;
